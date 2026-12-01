@@ -198,6 +198,13 @@ func TestStatic(t *testing.T) {
 	}
 }
 
+func TestStaticFuentesInmutables(t *testing.T) {
+	res, _ := get(t, newServer(t), "/static/fonts/literata-latin-wght-normal.woff2", nil)
+	if res.StatusCode != 200 || !strings.Contains(res.Header.Get("Cache-Control"), "immutable") {
+		t.Fatalf("status %d, Cache-Control %q", res.StatusCode, res.Header.Get("Cache-Control"))
+	}
+}
+
 func TestReadingMinutes(t *testing.T) {
 	for words, want := range map[int]int{0: 1, 100: 1, 330: 2, 660: 3} {
 		if got := readingMinutes(words); got != want {

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"io/fs"
 	"net/http"
+	"strings"
 	"sync"
 )
 
@@ -32,15 +33,18 @@ func asset(name string) string {
 	return "/static/" + name + "?v=" + assetHashes()[name]
 }
 
-// serveStatic: con la versión vigente en la URL, caché inmutable; sin ella (p. ej. fuentes pedidas desde
-// app.css), revalidación con ETag para que un despliegue nunca deje CSS o JS viejos.
+// serveStatic: con la versión vigente en la URL, caché inmutable; sin ella (p. ej. CSS o JS), revalidación
+// con ETag para que un despliegue nunca deje recursos viejos. Las fuentes son la excepción: app.css las pide
+// sin ?v=, así que se cachean para siempre por nombre; si una fuente cambia, se renombra el archivo (y su
+// @font-face y su preload).
 func serveStatic(files http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		h := assetHashes()[r.PathValue("file")]
+		file := r.PathValue("file")
+		h := assetHashes()[file]
 		if h != "" {
 			w.Header().Set("ETag", `"`+h+`"`)
 		}
-		if v := r.URL.Query().Get("v"); h != "" && v == h {
+		if v := r.URL.Query().Get("v"); h != "" && (v == h || strings.HasPrefix(file, "fonts/")) {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
 			w.Header().Set("Cache-Control", "no-cache")

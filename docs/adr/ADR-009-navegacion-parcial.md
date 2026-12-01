@@ -56,3 +56,4 @@ Lo que cambia entre una página y otra es solo la vista central (`main.view`). S
 
 - Los clicks en nodos del grafo siguen con recarga completa (`location.href`).
 - Un script nuevo dentro de `.view` debe tolerar correr varias veces en la misma página.
+- Desde ADR-017, el swap de `.view` va envuelto en una View Transition (fundido de 120 ms).
