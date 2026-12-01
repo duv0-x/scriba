@@ -17,6 +17,7 @@ templ layout(sh shell, title string, content templ.Component) {
 			<link rel="stylesheet" href={ asset("app.css") }/>
 			<script src={ asset("htmx.min.js") } defer></script>
 			<script src={ asset("live.js") } defer></script>
+			<script src={ asset("folios.js") } defer></script>
 			<script src={ asset("theme.js") }></script>
 		</head>
 		<body
@@ -246,9 +247,19 @@ templ sidebar(sh shell) {
 		</div>
 		<div>
 			<h2 class="eyebrow">Folios</h2>
+			<div class="chips" role="group" aria-label="Filtrar Folios">
+				<button type="button" data-f="" aria-pressed="true">Todo</button>
+				<button type="button" data-f="recientes" aria-pressed="false">Recientes</button>
+				<button type="button" data-f="nuevos" aria-pressed="false">Nuevos</button>
+				<button type="button" data-f="editados" aria-pressed="false">Editados</button>
+			</div>
 			<nav class="tree" aria-label="Folios">
-				@treeList(sh.Tree)
+				<div class="tree-all">
+					@treeList(sh.Tree)
+				</div>
+				<div class="tree-filtered" hidden></div>
 			</nav>
+			<div class="visually-hidden" id="folios-status" role="status" aria-atomic="true"></div>
 		</div>
 	</aside>
 }

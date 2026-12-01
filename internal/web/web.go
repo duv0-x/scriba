@@ -146,6 +146,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /k/{kb}/n/{path...}", s.kb((*kbServer).note))
 	mux.HandleFunc("PUT /k/{kb}/n/{path...}", s.kb((*kbServer).autosave))
 	mux.HandleFunc("GET /k/{kb}/buscar", s.kb((*kbServer).search))
+	mux.HandleFunc("GET /k/{kb}/folios", s.kb((*kbServer).folios))
 	mux.HandleFunc("POST /k/{kb}/kindle/{path...}", s.kb((*kbServer).kindleNote))
 	mux.HandleFunc("GET /k/{kb}/api/metricas", s.kb((*kbServer).metricas))
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
