@@ -68,6 +68,35 @@ func (f *fakeAct) AddActivity(a state.Activity) error {
 	return nil
 }
 
+// fakeRecorder guarda las llamadas de métricas con mutex.
+type fakeRecorder struct {
+	mu       sync.Mutex
+	searches []recSearch
+	uses     []recUse
+}
+
+type recSearch struct {
+	kb    string
+	q     state.Search
+	burst bool
+}
+
+type recUse struct {
+	kb, source, tool, path string
+}
+
+func (f *fakeRecorder) Search(kb string, q state.Search, burst bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.searches = append(f.searches, recSearch{kb, q, burst})
+}
+
+func (f *fakeRecorder) Use(kb, source, tool, path string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.uses = append(f.uses, recUse{kb, source, tool, path})
+}
+
 type env struct {
 	srv    *httptest.Server
 	root   string // vault de la KB "ia-kb" (tok-a, tok-b)
@@ -95,19 +124,24 @@ func newKB(t *testing.T, slug string) *kbs.KB {
 	return &kbs.KB{Slug: slug, V: v, Ix: ix, W: writer.New(writer.Config{V: v, Ix: ix})}
 }
 
-func setup(t *testing.T, publicURL string) *env {
+func setup(t *testing.T, publicURL string, recs ...*fakeRecorder) *env {
 	t.Helper()
 	a, b := newKB(t, "ia-kb"), newKB(t, "b")
 	act := &fakeAct{}
 	a.W = writer.New(writer.Config{V: a.V, Ix: a.Ix, Act: act})
 	agents := &fakeAgents{m: map[string][2]string{"tok-a": {"claude", "ia-kb"}, "tok-b": {"codex", "ia-kb"}, "tok-x": {"otro", "b"}}}
 	reg := &fakeKBs{m: map[string]*kbs.KB{"ia-kb": a, "b": b}}
+	var rec Recorder
+	if len(recs) == 1 {
+		rec = recs[0]
+	}
 	h := Handler(Config{
 		KBs:       reg,
 		Agents:    agents,
 		PublicURL: publicURL,
 		Now:       func() time.Time { return time.Date(2026, 11, 16, 15, 0, 0, 0, time.UTC) },
 		Version:   "test",
+		Metrics:   rec,
 	})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
@@ -403,6 +437,60 @@ func TestURLBase(t *testing.T) {
 				t.Fatalf("kb_write %q, kb_open %q, quería %q", w.URL, op.URL, want)
 			}
 		})
+	}
+}
+
+// TestMetricas: kb_search se registra como búsqueda y el resto de tools como uso;
+// kb_search no aparece como uso y una kb_read fallida no se registra.
+func TestMetricas(t *testing.T) {
+	rec := &fakeRecorder{}
+	e := setup(t, "http://scriba.test/", rec)
+	cs := e.connect(t, "tok-a")
+
+	var w writeOut
+	call(t, cs, "kb_write", map[string]any{"path": "decisions/alfa.md",
+		"content": "---\ntitle: Alfa\ntype: decisions\n---\n\n# Alfa\n\ncomun alfa\n"}, &w)
+	call(t, cs, "kb_write", map[string]any{"path": "decisions/beta.md",
+		"content": "---\ntitle: Beta\ntype: decisions\n---\n\n# Beta\n\ncomun beta\n"}, &w)
+
+	var s searchOut
+	call(t, cs, "kb_search", map[string]any{"query": "comun"}, &s)
+	if len(s.Hits) != 2 {
+		t.Fatalf("hits: %+v", s)
+	}
+
+	var rd readOut
+	call(t, cs, "kb_read", map[string]any{"path": "decisions/alfa.md"}, &rd)
+	// La ruta sucia lee la misma nota pero se registra limpia (path.Clean).
+	var rdClean readOut
+	call(t, cs, "kb_read", map[string]any{"path": "decisions/./alfa.md"}, &rdClean)
+	if rdClean.Path != "decisions/alfa.md" {
+		t.Fatalf("kb_read ruta sucia: %+v", rdClean)
+	}
+	var ls listOut
+	call(t, cs, "kb_list", map[string]any{"folder": "decisions"}, &ls)
+	call(t, cs, "kb_read", map[string]any{"path": "decisions/no.md"}, nil) // IsError: no registra
+
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if len(rec.searches) != 1 {
+		t.Fatalf("búsquedas registradas: %+v", rec.searches)
+	}
+	q := rec.searches[0]
+	wantPaths := []string{s.Hits[0].Path, s.Hits[1].Path}
+	if q.kb != "ia-kb" || q.burst || q.q.Source != "mcp:claude" || q.q.Query != "comun" ||
+		q.q.Results != 2 || q.q.Duration < 0 || q.q.TS.IsZero() || !slices.Equal(q.q.Paths, wantPaths) {
+		t.Fatalf("búsqueda registrada: %+v", q)
+	}
+	wantUses := []recUse{
+		{"ia-kb", "mcp:claude", "kb_write", ""},
+		{"ia-kb", "mcp:claude", "kb_write", ""},
+		{"ia-kb", "mcp:claude", "kb_read", "decisions/alfa.md"},
+		{"ia-kb", "mcp:claude", "kb_read", "decisions/alfa.md"}, // ruta sucia, registrada limpia
+		{"ia-kb", "mcp:claude", "kb_list", ""},
+	}
+	if !slices.Equal(rec.uses, wantUses) {
+		t.Fatalf("usos registrados: %+v", rec.uses)
 	}
 }
 
