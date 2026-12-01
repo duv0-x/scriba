@@ -1,0 +1,23 @@
+package web
+
+// foliosList es el fragmento de un filtro rápido de Folios (ADR-018); reutiliza .tree a[data-path].
+templ foliosList(items []folioItem, empty string) {
+	if len(items) == 0 {
+		<p class="folios-empty">{ empty }</p>
+	} else {
+		<ul class="folios-list">
+			for _, it := range items {
+				<li>
+					<a
+						href={ noteHref(ctx, it.Path) }
+						data-path={ it.Path }
+						title={ it.Path }
+						if it.Unread || it.Writing {
+							class={ templ.KV("unread", it.Unread), templ.KV("writing", it.Writing) }
+						}
+					><span class="lbl">{ it.Label }</span><span class="meta">{ folioMeta(it) }</span></a>
+				</li>
+			}
+		</ul>
+	}
+}

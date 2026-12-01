@@ -113,6 +113,7 @@
   });
   es.addEventListener("changed", (e) => {
     const ev = JSON.parse(e.data);
+    dispatchEvent(new CustomEvent("scriba:changed", { detail: ev })); // Folios (ADR-018) refresca sus filtros
     // Se lee en cada evento: con la navegación parcial (ADR-009) la nota abierta cambia sin recargar.
     const note = document.querySelector("[data-note]")?.dataset.note;
     if (ev.kind === "deleted") {
