@@ -20,6 +20,7 @@ templ layout(sh shell, title string, content templ.Component) {
 				data-base={ kbBase(ctx) }
 				hx-boost:inherited="target:.view select:.view swap:outerHTML"
 		>
+			<a class="skip-link" href="#contenido" hx-boost="false">Saltar al contenido</a>
 			<div class="app">
 				@sidebar(sh)
 				<div class="main">
@@ -41,12 +42,13 @@ templ layout(sh shell, title string, content templ.Component) {
 								hx-target="#resultados"
 							/>
 							<kbd>⌘K</kbd>
-							<div class="results" id="resultados" aria-live="polite"></div>
+							<div class="results" id="resultados"></div>
+							<div class="visually-hidden" id="search-status" role="status" aria-atomic="true"></div>
 						</form>
 						<a class="live-badge" id="live" hidden></a>
 						@themeToggle()
 					</header>
-					<main class="view" tabindex="-1" hx-history-elt data-current={ sh.Current } data-view={ sh.View }>
+					<main class="view" id="contenido" tabindex="-1" hx-history-elt data-current={ sh.Current } data-view={ sh.View }>
 						@content
 					</main>
 				</div>
@@ -55,6 +57,8 @@ templ layout(sh shell, title string, content templ.Component) {
 				// ⌘K / Ctrl+K enfoca la búsqueda; Escape o un clic fuera cierran los resultados.
 				(() => {
 					const q = document.getElementById("q"), res = document.getElementById("resultados");
+					const status = document.getElementById("search-status");
+					const clearResults = () => { res.innerHTML = ""; status.textContent = ""; };
 					const closeOverlays = () => {
 						for (const id of ["nav-drawer", "graph-filters"]) {
 							const el = document.getElementById(id);
@@ -65,9 +69,32 @@ templ layout(sh shell, title string, content templ.Component) {
 					narrow.addEventListener("change", closeOverlays);
 					document.addEventListener("keydown", (e) => {
 						if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); q.focus(); q.select(); }
-						else if (e.key === "Escape" && res.innerHTML) { res.innerHTML = ""; q.focus(); }
+						else if (e.key === "Escape" && res.innerHTML) { clearResults(); q.focus(); }
 					});
-					document.addEventListener("click", (e) => { if (!e.target.closest(".search")) res.innerHTML = ""; });
+					document.addEventListener("click", (e) => { if (!e.target.closest(".search")) clearResults(); });
+					const copyTimers = new WeakMap();
+					let lastCopyMessage = "";
+					document.addEventListener("click", async (e) => {
+						const b = e.target.closest?.("button[data-copy]");
+						if (!b) return;
+						const tip = b.nextElementSibling;
+						clearTimeout(copyTimers.get(b));
+						let message;
+						try {
+							await navigator.clipboard.writeText(b.dataset.copy);
+							message = "Copiado";
+						} catch {
+							message = "No se pudo copiar";
+						}
+						b.textContent = message;
+						if (message === lastCopyMessage) message += "\u00a0";
+						lastCopyMessage = message;
+						tip.textContent = message;
+						copyTimers.set(b, setTimeout(() => {
+							b.textContent = "Copiar";
+							tip.textContent = "";
+						}, 2000));
+					});
 					// Navegación parcial (ADR-009): solo cambia .view; la sidebar se ajusta a la vista nueva.
 					// Una respuesta sin .view (error en texto plano, JSON, estático) vaciaría la vista: recarga completa.
 					document.addEventListener("htmx:before:swap", (e) => {
@@ -79,6 +106,12 @@ templ layout(sh shell, title string, content templ.Component) {
 					let restored = false;
 					document.addEventListener("htmx:before:history:restore", () => { restored = true; });
 					document.addEventListener("htmx:after:settle", (e) => {
+						if (e.target.matches?.("#resultados")) {
+							const query = q.value.trim();
+							const count = res.querySelectorAll(".hits > a").length;
+							status.textContent = !query ? "" : count ? `${count} ${count === 1 ? "resultado" : "resultados"}.` : `Sin resultados para “${query}”.`;
+							return;
+						}
 						if (!e.target.matches?.(".view")) return; // la búsqueda en vivo también dispara settle
 						const v = document.querySelector(".view"), cur = v.dataset.current, view = v.dataset.view;
 						const fromDrawer = document.getElementById("nav-drawer")?.contains(document.activeElement);
@@ -87,12 +120,17 @@ templ layout(sh shell, title string, content templ.Component) {
 						restored = false;
 						if (!document.querySelector(".reader")) window.scribaLector?.abort();
 						// El enlace pulsado pudo salir del DOM: el foco va a la vista nueva para que el lector de pantalla la lea.
-						res.innerHTML = "";
+						clearResults();
 						q.value = "";
 						const f = document.activeElement;
 						if (fromDrawer || !f || f === document.body || !f.isConnected) v.focus({ preventScroll: true });
 						document.querySelectorAll(".tree a[aria-current]").forEach((a) => a.removeAttribute("aria-current"));
-						document.querySelectorAll(".nav a, .kbpick .manage a").forEach((a) => a.classList.toggle("on", !cur && a.dataset.v === view));
+						document.querySelectorAll(".nav a, .kbpick .manage a").forEach((a) => {
+							const on = !cur && a.dataset.v === view;
+							a.classList.toggle("on", on);
+							if (on) a.setAttribute("aria-current", "page");
+							else a.removeAttribute("aria-current");
+						});
 						const a = cur && document.querySelector(`.tree a[data-path="${CSS.escape(cur)}"]`);
 						if (!a) return;
 						a.setAttribute("aria-current", "page");
@@ -130,33 +168,70 @@ templ sidebar(sh shell) {
 							><code>{ slug }</code></a>
 						</li>
 					}
-					<li class="manage"><a href="/kbs" data-v="kbs" class={ templ.KV("on", sh.View == "kbs") }>Gestionar bases</a></li>
+					<li class="manage">
+						<a
+							href="/kbs"
+							data-v="kbs"
+							class={ templ.KV("on", sh.View == "kbs") }
+							if sh.View == "kbs" {
+								aria-current="page"
+							}
+						>Gestionar bases</a>
+					</li>
 				</ul>
 			</details>
 		</div>
 		<div>
 			<h2 class="eyebrow">Vistas</h2>
-			<nav class="nav">
-				<a href={ templ.SafeURL(kbBase(ctx) + "/") } class={ templ.KV("on", sh.Current == "" && sh.View == "") } data-v="">
+			<nav class="nav" aria-label="Vistas">
+				<a
+					href={ templ.SafeURL(kbBase(ctx) + "/") }
+					class={ templ.KV("on", sh.Current == "" && sh.View == "") }
+					if sh.Current == "" && sh.View == "" {
+						aria-current="page"
+					}
+					data-v=""
+				>
 					<span class="vl">
 						@templ.Raw(navActividadSVG)
 						Actividad
 					</span>
 				</a>
-				<a href={ templ.SafeURL(kbBase(ctx) + "/grafo") } class={ templ.KV("on", sh.View == "grafo") } data-v="grafo">
+				<a
+					href={ templ.SafeURL(kbBase(ctx) + "/grafo") }
+					class={ templ.KV("on", sh.View == "grafo") }
+					if sh.View == "grafo" {
+						aria-current="page"
+					}
+					data-v="grafo"
+				>
 					<span class="vl">
 						@templ.Raw(navGrafoSVG)
 						Grafo
 					</span>
 				</a>
-				<a href="/conectores" class={ templ.KV("on", sh.View == "conectores") } data-v="conectores">
+				<a
+					href="/conectores"
+					class={ templ.KV("on", sh.View == "conectores") }
+					if sh.View == "conectores" {
+						aria-current="page"
+					}
+					data-v="conectores"
+				>
 					<span class="vl">
 						@templ.Raw(navConectoresSVG)
 						Conectores
 					</span>
 				</a>
 				if sh.Agents {
-					<a href="/agentes" class={ templ.KV("on", sh.View == "agentes") } data-v="agentes">
+					<a
+						href="/agentes"
+						class={ templ.KV("on", sh.View == "agentes") }
+						if sh.View == "agentes" {
+							aria-current="page"
+						}
+						data-v="agentes"
+					>
 						<span class="vl">
 							@templ.Raw(navAgentesSVG)
 							Agentes

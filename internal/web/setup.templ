@@ -174,7 +174,7 @@ templ ghWaiting(d pendingDevice) {
 		<p class="desc">Abre GitHub, pega este código y autoriza a Scriba:</p>
 		<div class="row">
 			<code class="user-code">{ d.userCode }</code>
-			<button class="btn" type="button" data-code={ d.userCode } onclick="navigator.clipboard.writeText(this.dataset.code); this.textContent = 'Copiado'">Copiar</button>
+			@copyButton(d.userCode)
 			<a class="btn primary" href={ verifyURL(d.uri) } target="_blank" rel="noopener noreferrer">Abrir GitHub</a>
 		</div>
 		<p class="note">Scriba pide acceso a tus repositorios (scope repo). Puedes revocarlo cuando quieras desde GitHub → Settings → Applications.</p>

@@ -51,7 +51,7 @@ templ dashboardPage(d dashData) {
 			</div>
 			<div class="heat-wrap" tabindex="0" role="region" aria-label="Historial anual de notas">
 				<div class="heat-inner">
-					<div class="heat">
+					<div class="heat" role="img" aria-label={ "Mapa de calor de notas por día: " + d.Total + " en el último año" }>
 						for _, c := range d.Heat {
 							if c.Future {
 								<i class="fut"></i>
