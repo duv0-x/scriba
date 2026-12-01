@@ -185,5 +185,73 @@ templ dashboardPage(d dashData) {
 				}
 			</section>
 		</div>
+		if d.Usage != nil {
+			<section class="card usage" aria-labelledby="uso-h">
+				<div class="card-head">
+					<div>
+						<h2 id="uso-h">Uso de la base</h2>
+						<p class="card-sub">Búsquedas y lecturas de los últimos 30 días</p>
+					</div>
+				</div>
+				if d.Usage.Empty {
+					<p class="empty">Aún no hay búsquedas ni lecturas registradas.</p>
+				} else {
+					<div class="tiles">
+						for _, t := range d.Usage.Tiles {
+							<div class="tile">
+								<div class="tile-k">{ t.Label }</div>
+								<div class="tile-v">
+									{ t.Value }
+									if t.Unit != "" {
+										<small>{ t.Unit }</small>
+									}
+									if t.Pill {
+										<span class="tile-pill">{ t.Hint }</span>
+									}
+								</div>
+								if !t.Pill && t.Hint != "" {
+									<div class="tile-h">{ t.Hint }</div>
+								}
+							</div>
+						}
+					</div>
+					if len(d.Usage.Records) > 0 {
+						<dl class="idx usage-records">
+							for _, r := range d.Usage.Records {
+								<div>
+									<dt>{ r.Label }</dt>
+									<dd><q>{ r.Query }</q> · { r.Value } · <time datetime={ r.At.Format(time.RFC3339) }>{ r.Date }</time></dd>
+								</div>
+							}
+						</dl>
+					}
+					<div class="usage-lists">
+						for _, l := range d.Usage.Lists {
+							<div>
+								<h3>{ l.Title }</h3>
+								if len(l.Rows) == 0 {
+									<p class="empty">{ l.Empty }</p>
+								} else {
+									<ol class="rank">
+										for _, r := range l.Rows {
+											<li>
+												<span>
+													if r.Href != "" {
+														<a href={ templ.SafeURL(r.Href) }>{ r.Label }</a>
+													} else {
+														{ r.Label }
+													}
+												</span>
+												<b>{ r.Value }</b>
+											</li>
+										}
+									</ol>
+								}
+							</div>
+						}
+					</div>
+				}
+			</section>
+		}
 	</div>
 }

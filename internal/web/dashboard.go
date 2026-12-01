@@ -55,6 +55,29 @@ type feedItem struct {
 	Items   []feedItem // la ráfaga, desplegable (cada una sin Who/Client/Verb/Message repetidos)
 }
 
+// usageView es el panel "Uso de la base" (ADR-018).
+type usageView struct {
+	Empty   bool
+	Tiles   []tile
+	Records []usageRecord
+	Lists   []rankList
+}
+
+// usageRecord es un récord de velocidad (la más lenta o la más rápida).
+type usageRecord struct {
+	Label, Query, Value, Date string // "Más lenta", consulta, "12,3 ms", "3 dic 2026"
+	At                        time.Time
+}
+
+// rankList es una lista ordenada con su conteo a la derecha.
+type rankList struct {
+	Title, Empty string // Empty: texto si no hay filas
+	Rows         []rankRow
+}
+
+// rankRow es una fila de una rankList; Href "" = sin enlace.
+type rankRow struct{ Label, Href, Value string }
+
 type storageSeg struct {
 	Key, Name, Size string // Key: color del segmento ("0".."3", "o" = otros)
 	Pct             float64
@@ -68,7 +91,8 @@ type dashData struct {
 	Total   string
 	Feed    []feedItem
 	Storage []storageSeg
-	Links   string // "resueltos / total"; "" = sin wikilinks
+	Links   string     // "resueltos / total"; "" = sin wikilinks
+	Usage   *usageView // nil = sin State
 }
 
 func (s *kbServer) dashboard(w http.ResponseWriter, r *http.Request) {
@@ -144,6 +168,11 @@ func (s *kbServer) dashData(ctx context.Context, now time.Time) (dashData, error
 			return d, err
 		}
 		d.Feed = feed(ctx, rows, titles, now)
+		u, err := s.State.Usage(s.Slug, today)
+		if err != nil {
+			return d, err
+		}
+		d.Usage = usageOf(ctx, u, titles)
 	}
 
 	d.Storage = ds.storage
@@ -615,4 +644,59 @@ func humanBytes(n int64) string {
 		return decimal(float64(n)/(1<<20)) + " MB"
 	}
 	return decimal(float64(n)/(1<<30)) + " GB"
+}
+
+// usageOf arma el panel "Uso de la base" (ADR-018) desde las métricas de state.
+func usageOf(ctx context.Context, u state.Usage, titles map[string]string) *usageView {
+	v := &usageView{Empty: u.Month == 0 && len(u.ReadWrite) == 0}
+	v.Tiles = []tile{
+		{Label: "Búsquedas", Value: miles(u.Today), Unit: "hoy", Hint: "7 d: " + miles(u.Week) + " · 30 d: " + miles(u.Month)},
+		{Label: "Útiles", Value: decimal(u.Useful), Unit: "%", Hint: "abren un resultado en 10 min"},
+		{Label: "Sin resultados", Value: decimal(u.Empty), Unit: "%", Hint: decimal(u.AvgResults) + " resultados de media"},
+		{Label: "Tiempo p50", Value: ms(u.P50), Unit: "ms", Hint: "p95 " + ms(u.P95) + " ms"},
+	}
+	if u.Slowest != nil {
+		v.Records = append(v.Records, usageRecord{Label: "Más lenta", Query: u.Slowest.Query,
+			Value: ms(u.Slowest.Duration) + " ms", Date: fecha(u.Slowest.TS), At: u.Slowest.TS})
+	}
+	if u.Fastest != nil {
+		v.Records = append(v.Records, usageRecord{Label: "Más rápida", Query: u.Fastest.Query,
+			Value: ms(u.Fastest.Duration) + " ms", Date: fecha(u.Fastest.TS), At: u.Fastest.TS})
+	}
+	rows := func(cs []state.Count) []rankRow {
+		out := make([]rankRow, len(cs))
+		for i, c := range cs {
+			out[i] = rankRow{Label: c.Key, Value: miles(c.N)}
+		}
+		return out
+	}
+	topRead := make([]rankRow, len(u.TopRead))
+	for i, c := range u.TopRead {
+		topRead[i] = rankRow{Label: c.Key, Value: miles(c.N)}
+		if t, ok := titles[c.Key]; ok {
+			topRead[i].Label, topRead[i].Href = t, string(noteHref(ctx, c.Key))
+		}
+	}
+	rw := make([]rankRow, len(u.ReadWrite))
+	for i, r := range u.ReadWrite {
+		rw[i] = rankRow{Label: r.Source, Value: miles(r.Reads) + " / " + miles(r.Writes)}
+	}
+	v.Lists = []rankList{
+		{Title: "Por fuente", Empty: "Sin búsquedas.", Rows: rows(u.BySource)},
+		{Title: "Lo más buscado", Empty: "Sin búsquedas.", Rows: rows(u.TopQueries)},
+		{Title: "Sin resultados", Empty: "Todas encontraron algo.", Rows: rows(u.TopEmpty)},
+		{Title: "Notas más leídas", Empty: "Sin lecturas.", Rows: topRead},
+		{Title: "Consulta / escritura", Empty: "Sin uso.", Rows: rw},
+	}
+	return v
+}
+
+// ms formatea una duración en milisegundos con un decimal (12,3).
+func ms(d time.Duration) string {
+	return decimal(float64(d.Microseconds()) / 1000)
+}
+
+// fecha formatea una fecha corta en español (3 dic 2026).
+func fecha(t time.Time) string {
+	return fmt.Sprintf("%d %s %d", t.Day(), strings.ToLower(mesesCortos[t.Month()-1]), t.Year())
 }

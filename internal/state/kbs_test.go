@@ -193,11 +193,27 @@ func TestForgetKB(t *testing.T) {
 		if err := s.InsertOAuthToken(OAuthToken{Name: "oauth-" + kb, KB: kb, ClientID: "c", Hash: []byte("o-" + kb), RefreshHash: []byte("r-" + kb), Now: t0, Expires: t0.Add(time.Hour), RefreshExpires: t0.Add(time.Hour)}); err != nil {
 			t.Fatal(err)
 		}
+		// Métricas de la KB: una búsqueda vieja que se agrega en metrics_daily,
+		// más una búsqueda y un uso recientes que quedan en el detalle.
+		if err := s.LogSearch(kb, Search{TS: t0, Source: "web", Query: "vieja-" + kb, Results: 1}, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.PurgeMetrics(t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	for _, kb := range []string{"a", "b"} {
+		if err := s.LogSearch(kb, Search{TS: t0.Add(time.Hour), Source: "web", Query: "q-" + kb}, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.LogUse(kb, "web", "kb_list", "", t0.Add(time.Hour), 10*time.Minute); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := s.ForgetKB("b"); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"reads", "activity", "kb_connectors"} {
+	for _, table := range []string{"reads", "activity", "kb_connectors", "searches", "uses", "metrics_daily"} {
 		var a, b int
 		if err := s.db.QueryRow("SELECT COUNT(*) FROM " + table + " WHERE kb = 'a'").Scan(&a); err != nil {
 			t.Fatal(err)

@@ -145,6 +145,53 @@ func TestDashboard(t *testing.T) {
 	}
 }
 
+func TestDashboardUso(t *testing.T) {
+	s, _ := dashVault(t, true)
+	if err := s.State.LogSearch(testKB, state.Search{
+		TS: time.Now(), Source: "mcp:claude", Query: "quimbaya", Results: 0, Duration: 2 * time.Millisecond,
+	}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.State.LogUse(testKB, "web", "web_open", "docs/otra.md", time.Now(), 0); err != nil {
+		t.Fatal(err)
+	}
+	res, body := get(t, s.Handler(), "/k/principal/", nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("status = %d\n%s", res.StatusCode, body)
+	}
+	for _, w := range []string{"Uso de la base", "quimbaya", "mcp:claude", "Más lenta", ">Otra</a>"} {
+		if !strings.Contains(body, w) {
+			t.Errorf("falta %q", w)
+		}
+	}
+	// Sin búsquedas ni usos registrados el panel muestra el estado vacío.
+	s2, _ := dashVault(t, true)
+	_, body = get(t, s2.Handler(), "/k/principal/", nil)
+	if !strings.Contains(body, "Aún no hay búsquedas ni lecturas registradas.") {
+		t.Error("panel sin datos sin el mensaje de vacío")
+	}
+}
+
+// TestUsageOf cubre usageOf, ms y fecha (panel "Uso de la base", ADR-018).
+func TestUsageOf(t *testing.T) {
+	if got := ms(1500 * time.Microsecond); got != "1,5" {
+		t.Errorf("ms = %q, quiero \"1,5\"", got)
+	}
+	if got := fecha(time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)); got != "3 dic 2026" {
+		t.Errorf("fecha = %q, quiero \"3 dic 2026\"", got)
+	}
+	v := usageOf(context.Background(), state.Usage{}, nil)
+	if !v.Empty {
+		t.Error("usageOf con state.Usage{}: Empty = false")
+	}
+	if len(v.Tiles) != 4 {
+		t.Errorf("tiles = %d, quiero 4", len(v.Tiles))
+	}
+	if len(v.Lists) != 5 {
+		t.Errorf("listas = %d, quiero 5", len(v.Lists))
+	}
+}
+
 func TestHeatmapRegionTeclado(t *testing.T) {
 	s, _ := dashVault(t, true)
 	_, body := get(t, s.Handler(), "/k/principal/", nil)

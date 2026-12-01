@@ -17,6 +17,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/a-h/templ"
 
@@ -42,6 +43,7 @@ type Server struct {
 	Agents    *agents.Store // nil = sin pantalla de agentes
 	PublicURL string        // base para el comando de Claude Code; "" = host de la petición
 	OAuth     *oauth.Server // consentimiento de conectores (ADR-010); nil = sin OAuth
+	Metrics   Recorder      // registro de uso (ADR-018); nil = sin métricas
 
 	KindleEndpoint string // API de Resend para el conector Kindle; "" = la real (los tests usan otra)
 
@@ -145,6 +147,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /k/{kb}/n/{path...}", s.kb((*kbServer).autosave))
 	mux.HandleFunc("GET /k/{kb}/buscar", s.kb((*kbServer).search))
 	mux.HandleFunc("POST /k/{kb}/kindle/{path...}", s.kb((*kbServer).kindleNote))
+	mux.HandleFunc("GET /k/{kb}/api/metricas", s.kb((*kbServer).metricas))
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
 		if err := s.KBs.Default().Ix.Ping(); err != nil {
 			http.Error(w, "índice no disponible", http.StatusServiceUnavailable)
@@ -155,7 +158,7 @@ func (s *Server) Handler() http.Handler {
 	s.liveRoutes(mux)
 	s.graphRoutes(mux)
 	s.editorRoutes(mux)
-	for _, p := range []string{"/{$}", "/n/", "/buscar", "/editar/", "/grafo", "/api/grafo", "/events", "/kindle/"} {
+	for _, p := range []string{"/{$}", "/n/", "/buscar", "/editar/", "/grafo", "/api/grafo", "/api/metricas", "/events", "/kindle/"} {
 		mux.HandleFunc(p, s.legacy)
 	}
 	if s.State == nil {
@@ -253,6 +256,9 @@ func (s *kbServer) note(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
+	if s.Metrics != nil {
+		s.Metrics.Use(s.Slug, "web", "web_open", n.Path)
+	}
 	page(w, r, http.StatusOK, layout(sh, n.Title+" · Scriba", readerPage(n, body, headings, back, banner, edit, kindleOn)))
 }
 
@@ -274,10 +280,21 @@ func (s *kbServer) readNote(p string) (*vault.Note, error) {
 
 func (s *kbServer) search(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	start := time.Now()
 	hits, err := s.Ix.Search(q, 20)
+	d := time.Since(start)
 	if err != nil {
 		serverError(w, err)
 		return
+	}
+	if q != "" && s.Metrics != nil {
+		paths := make([]string, len(hits))
+		for i, h := range hits {
+			paths[i] = h.Path
+		}
+		s.Metrics.Search(s.Slug, state.Search{
+			TS: start, Source: "web", Query: q, Results: len(hits), Duration: d, Paths: paths,
+		}, true)
 	}
 	// Solo la búsqueda en vivo pide el parcial; Enter en el form llega boosteado y espera la página (ADR-009).
 	if r.Header.Get("HX-Request") != "" && r.Header.Get("HX-Boosted") == "" {

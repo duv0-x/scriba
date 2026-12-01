@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strings"
 	"time"
 
@@ -21,9 +22,16 @@ import (
 
 	"github.com/duv0-x/scriba/internal/kbs"
 	"github.com/duv0-x/scriba/internal/oauth"
+	"github.com/duv0-x/scriba/internal/state"
 	"github.com/duv0-x/scriba/internal/vault"
 	"github.com/duv0-x/scriba/internal/writer"
 )
+
+// Recorder registra el uso de la KB (ADR-018); *metrics.Recorder la cumple.
+type Recorder interface {
+	Search(kb string, q state.Search, burst bool)
+	Use(kb, source, tool, path string)
+}
 
 // Config son las dependencias del servidor MCP.
 type Config struct {
@@ -37,6 +45,7 @@ type Config struct {
 	PublicURL string           // base para kb_open y las URLs devueltas
 	Now       func() time.Time // nil = time.Now
 	Version   string
+	Metrics   Recorder // nil = sin métricas
 }
 
 const instructions = `Scriba es una base de conocimiento en Markdown (frontmatter YAML) versionada en git, escrita por agentes de IA y leída por personas en un lector web.
@@ -223,6 +232,46 @@ func newServer(cfg Config) *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{Name: "scriba", Version: cfg.Version},
 		&sdk.ServerOptions{Instructions: instructions})
 
+	// Registra el uso de cada tool (excepto kb_search, que va como búsqueda).
+	if cfg.Metrics != nil {
+		s.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+			return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+				if method != "tools/call" {
+					return next(ctx, method, req)
+				}
+				result, err := next(ctx, method, req)
+				res, okRes := result.(*sdk.CallToolResult)
+				if err != nil || !okRes || res.IsError {
+					return result, err
+				}
+				ctr, okReq := req.(*sdk.CallToolRequest)
+				if !okReq {
+					return result, err
+				}
+				name := ctr.Params.Name
+				if name == "kb_search" {
+					return result, err
+				}
+				agent, errA := agentOf(ctr)
+				k, errK := kbOf(ctr)
+				if errA != nil || errK != nil {
+					return result, err
+				}
+				var p string
+				if name == "kb_read" {
+					var args struct {
+						Path string `json:"path"`
+					}
+					if json.Unmarshal(ctr.Params.Arguments, &args) == nil && args.Path != "" {
+						p = path.Clean(args.Path)
+					}
+				}
+				cfg.Metrics.Use(k.Slug, "mcp:"+agent, name, p)
+				return result, err
+			}
+		})
+	}
+
 	searchSchema, err := jsonschema.For[searchIn](nil)
 	if err != nil {
 		panic(err)
@@ -239,13 +288,23 @@ func newServer(cfg Config) *sdk.Server {
 			if in.Limit == 0 {
 				in.Limit = 10
 			}
+			start := time.Now()
 			hits, err := k.Ix.Search(in.Query, in.Limit)
+			d := time.Since(start)
 			if err != nil {
 				return nil, searchOut{}, err
 			}
 			out := searchOut{Hits: make([]searchHit, len(hits))}
+			paths := make([]string, len(hits))
 			for i, h := range hits {
 				out.Hits[i] = searchHit{h.Path, h.Title, plain(h.Snippet)}
+				paths[i] = h.Path
+			}
+			if cfg.Metrics != nil {
+				if agent, err := agentOf(req); err == nil {
+					cfg.Metrics.Search(k.Slug, state.Search{TS: start, Source: "mcp:" + agent,
+						Query: in.Query, Results: len(hits), Duration: d, Paths: paths}, false)
+				}
 			}
 			return nil, out, nil
 		})

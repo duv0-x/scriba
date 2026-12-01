@@ -18,6 +18,7 @@ import (
 	"github.com/duv0-x/scriba/internal/github"
 	"github.com/duv0-x/scriba/internal/kbs"
 	"github.com/duv0-x/scriba/internal/mcp"
+	"github.com/duv0-x/scriba/internal/metrics"
 	"github.com/duv0-x/scriba/internal/oauth"
 	"github.com/duv0-x/scriba/internal/secrets"
 	"github.com/duv0-x/scriba/internal/state"
@@ -107,6 +108,10 @@ func runServe(ctx context.Context, o serveOpts) error {
 	defer stop()
 
 	ag := &agents.Store{S: st}
+	// Registro de uso (ADR-018): escribe en state.db fuera del camino de la petición.
+	// Se cierra después del Shutdown (defer LIFO) y antes de cerrar st.
+	rec := metrics.New(st)
+	defer rec.Close()
 	// OAuth para conectores (ADR-010): las rutas públicas van aquí; el consentimiento, en la web.
 	az, err := oauth.New(key, ag, o.publicURL)
 	if err != nil {
@@ -115,9 +120,9 @@ func runServe(ctx context.Context, o serveOpts) error {
 
 	mux := http.NewServeMux()
 	az.Register(mux)
-	mux.Handle("/mcp", mcp.Handler(mcp.Config{KBs: reg, Agents: ag, PublicURL: o.publicURL, Version: version}))
+	mux.Handle("/mcp", mcp.Handler(mcp.Config{KBs: reg, Agents: ag, PublicURL: o.publicURL, Version: version, Metrics: rec}))
 	mux.Handle("/", (&web.Server{
-		KBs: reg, State: st, Key: key, Agents: ag, OAuth: az, PublicURL: o.publicURL,
+		KBs: reg, State: st, Key: key, Agents: ag, OAuth: az, PublicURL: o.publicURL, Metrics: rec,
 		GitHub: github.New(), Git: web.GitVault{}, ClientID: o.clientID,
 	}).Handler())
 	// Shutdown no corta las peticiones en curso: los streams GET/SSE del SDK MCP viven
