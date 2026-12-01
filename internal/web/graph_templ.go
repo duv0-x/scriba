@@ -48,7 +48,7 @@ func graphPageView(v graphView) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "\"><canvas role=\"img\" aria-label=\"Grafo de notas y sus enlaces\"></canvas><div class=\"gtip\" hidden></div><button type=\"button\" class=\"menu-button graph-toggle\" popovertarget=\"graph-filters\" aria-controls=\"graph-filters\" aria-label=\"Abrir filtros del grafo\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M4 5h16M7 12h10M10 19h4\"></path></svg></button><form class=\"gfilters\" id=\"graph-filters\" popover=\"auto\" hx-boost=\"false\" aria-label=\"Filtros del grafo\"><h2 class=\"eyebrow\">Filtros</h2><div class=\"gtypes\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "\"><canvas role=\"img\" aria-label=\"Grafo de notas y sus enlaces; no se opera con teclado. Usa Folios y los enlaces de cada nota para navegar.\"></canvas><div class=\"gtip\" hidden></div><button type=\"button\" class=\"menu-button graph-toggle\" popovertarget=\"graph-filters\" aria-controls=\"graph-filters\" aria-label=\"Abrir filtros del grafo\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M4 5h16M7 12h10M10 19h4\"></path></svg></button><form class=\"gfilters\" id=\"graph-filters\" popover=\"auto\" hx-boost=\"false\" aria-label=\"Filtros del grafo\"><h2 class=\"eyebrow\">Filtros</h2><div class=\"gtypes\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -231,7 +231,7 @@ func localGraph(p string) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "\"><canvas role=\"img\" aria-label=\"Notas conectadas con esta\"></canvas><p class=\"gfoot\" data-gcount>Profundidad 1</p></div></section><script src=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "\"><canvas role=\"img\" aria-label=\"Notas conectadas con esta; no se opera con teclado. Usa Folios y Enlazada desde para navegar.\"></canvas><p class=\"gfoot\" data-gcount>Profundidad 1</p></div></section><script src=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

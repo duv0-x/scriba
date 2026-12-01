@@ -89,5 +89,8 @@ templ kbSelect(list []string, selected string) {
 }
 
 templ copyButton(text string) {
-	<button class="btn" type="button" data-copy={ text } onclick="navigator.clipboard.writeText(this.dataset.copy); this.textContent = 'Copiado'">Copiar</button>
+	<span class="copy-control">
+		<button class="btn" type="button" data-copy={ text }>Copiar</button>
+		<span class="visually-hidden copy-status" role="status"></span>
+	</span>
 }

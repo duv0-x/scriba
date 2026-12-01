@@ -47,6 +47,11 @@
   --accent: #1d6b74;
   --accent-soft: rgb(29 107 116 / 0.09);
   --scribe: #c46a3a;
+  --scribe-text: #9c4f27;
+  --success-text: #267340;
+  --warning-text: #875a12;
+  --critical-text: #a13832;
+  --on-scribe: #111417;
   --code-bg: #eef1ef;
 }
 /* Tema oscuro: re-afinado, no invertido. data-theme (theme.js) manda sobre el sistema: light anula el media query, dark lo fuerza. */
@@ -61,6 +66,11 @@
     --accent: #62b8c0;
     --accent-soft: rgb(98 184 192 / 0.12);
     --scribe: #d9875a;
+    --scribe-text: #e49a73;
+    --success-text: #72cd8d;
+    --warning-text: #e0aa54;
+    --critical-text: #ed8077;
+    --on-scribe: #111417;
     --code-bg: #1d2329;
   }
 }
@@ -74,6 +84,11 @@
   --accent: #62b8c0;
   --accent-soft: rgb(98 184 192 / 0.12);
   --scribe: #d9875a;
+  --scribe-text: #e49a73;
+  --success-text: #72cd8d;
+  --warning-text: #e0aa54;
+  --critical-text: #ed8077;
+  --on-scribe: #111417;
   --code-bg: #1d2329;
 }
 
@@ -124,6 +139,30 @@
 
 /* Componentes con nombre: copian proporciones del prototipo aprobado (DESIGN.md). */
 @layer components {
+  .visually-hidden:where(:not(:focus-within, :active)) {
+    position: absolute !important;
+    clip-path: inset(50%) !important;
+    overflow: hidden !important;
+    width: 1px !important;
+    height: 1px !important;
+    margin: -1px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    white-space: nowrap !important;
+  }
+  .copy-control { display: inline-flex; }
+  .skip-link {
+    position: fixed;
+    top: 8px;
+    left: 8px;
+    z-index: 100;
+    padding: 8px 12px;
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    background: var(--surface);
+    transform: translateY(-200%);
+  }
+  .skip-link:focus { transform: translateY(0); }
   .menu-button { display: none; }
   .side[popover] {
     position: static;
@@ -1024,12 +1063,12 @@
     color: var(--muted);
   }
   .pill.ok {
-    color: #3a9a5b;
+    color: var(--success-text);
     background: rgb(58 154 91 / 0.08);
     border-color: rgb(58 154 91 / 0.3);
   }
   .pill.wait {
-    color: #b7791f;
+    color: var(--warning-text);
     background: rgb(183 121 31 / 0.08);
     border-color: rgb(183 121 31 / 0.3);
   }
@@ -1074,7 +1113,7 @@
   .btn.danger {
     border: 0;
     background: none;
-    color: #b4443c;
+    color: var(--critical-text);
     padding: 4px 0;
   }
   .btn:disabled {
@@ -1184,13 +1223,13 @@
     font-weight: 500;
   }
   .kv .bad {
-    color: #b4443c;
+    color: var(--critical-text);
   }
   .switch {
     width: 36px;
     height: 20px;
     border-radius: 999px;
-    border: 0;
+    border: 1px solid var(--muted);
     background: var(--line);
     position: relative;
     cursor: pointer;
@@ -1218,7 +1257,7 @@
     border: 1px solid rgb(180 68 60 / 0.3);
     border-radius: 8px;
     background: rgb(180 68 60 / 0.06);
-    color: #b4443c;
+    color: var(--critical-text);
   }
   .setup .foot {
     color: var(--muted);
@@ -1475,7 +1514,7 @@
     padding: 1px 8px;
     border-radius: 999px;
     background: color-mix(in srgb, var(--scribe) 12%, transparent);
-    color: var(--scribe);
+    color: var(--scribe-text);
   }
   .activity .verb {
     min-width: 0;
@@ -1630,7 +1669,7 @@
     height: 22px;
     border-radius: 50%;
     background: var(--scribe);
-    color: #fff;
+    color: var(--on-scribe);
     display: grid;
     place-items: center;
     font-size: 11px;
@@ -1957,6 +1996,46 @@
       margin: 0;
     }
     .gfilters[popover]:popover-open { display: flex; }
+  }
+
+  @media (forced-colors: active) {
+    .switch {
+      border: 1px solid ButtonText;
+      background: Canvas;
+    }
+    .switch::after { background: ButtonText; }
+    .switch[aria-checked="true"] { background: Highlight; }
+    .switch[aria-checked="true"]::after { background: HighlightText; }
+    .heat i,
+    .heat-legend i,
+    .dash .legend i { border: 1px solid CanvasText; }
+    .heat i[data-l="0"],
+    .heat-legend i[data-l="0"] {
+      border-color: GrayText;
+      background: Canvas;
+    }
+    .heat i[data-l="1"],
+    .heat-legend i[data-l="1"] { background: Canvas; }
+    .heat i[data-l="2"],
+    .heat-legend i[data-l="2"] { background: GrayText; }
+    .heat i[data-l="3"],
+    .heat-legend i[data-l="3"] { background: CanvasText; }
+    .heat i[data-l="4"],
+    .heat-legend i[data-l="4"] { background: Highlight; }
+    .tree a.unread::after,
+    .tree a.writing::after {
+      border: 1px solid CanvasText;
+      background: CanvasText;
+    }
+    .tree a.writing::after { background: Highlight; }
+    .aside .read-bar,
+    .bar { border: 1px solid CanvasText; }
+    .aside .read-bar span,
+    .dash .bar span {
+      background: Highlight;
+      opacity: 1;
+    }
+    .dash .bar span + span { border-left: 1px solid Canvas; }
   }
 }
 

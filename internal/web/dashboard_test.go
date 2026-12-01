@@ -99,7 +99,7 @@ func TestDashboard(t *testing.T) {
 	if n := strings.Count(body, `<i data-l="`) - 5 + strings.Count(body, `<i class="fut">`); n != heatWeeks*7 {
 		t.Errorf("celdas del heatmap = %d, quiero %d", n, heatWeeks*7)
 	}
-	if strings.Contains(body, "role=\"status\"") {
+	if strings.Contains(body, `<p class="alert" role="status">`) {
 		t.Error("aviso sin ?aviso=historial")
 	}
 	_, body = get(t, s.Handler(), "/k/principal/?aviso=historial", nil)
