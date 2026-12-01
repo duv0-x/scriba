@@ -613,3 +613,35 @@ func TestBorradoRegistraActividad(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+// TestBorradoDeAgenteUnaFila: un borrado por el writer (kb_delete) deja una sola fila
+// "delete", con el agente; el aviso del watcher para esa ruta se descarta (ADR-016).
+func TestBorradoDeAgenteUnaFila(t *testing.T) {
+	dir := t.TempDir()
+	st, key := newState(t, dir)
+	r := openRegistry(t, dir, st, key)
+	k, err := r.Create("a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.W.Write("claude", "", "notas/x.md", "primera versión", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := k.W.Delete("claude", "", "notas/x.md", ""); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1500 * time.Millisecond) // deja que el watcher vea el borrado
+	rows, err := st.Activity("a", time.Now().Add(-time.Hour), 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deletes []state.Activity
+	for _, a := range rows {
+		if a.Action == "delete" {
+			deletes = append(deletes, a)
+		}
+	}
+	if len(deletes) != 1 || deletes[0].Agent != "claude" {
+		t.Fatalf("filas delete = %+v", deletes)
+	}
+}

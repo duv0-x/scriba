@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -804,5 +805,154 @@ func TestActividadAutosaveAgrupado(t *testing.T) {
 	}
 	if s := decodeSummary(t, webs[0]); s.Added != 2 || s.Removed != 0 {
 		t.Fatalf("resumen web: %+v", s)
+	}
+}
+
+// TestDelete: borra a.md enlazada desde b.md; queda fuera de disco e índice, con
+// commit del agente y los backlinks rotos como resultado.
+func TestDelete(t *testing.T) {
+	e := setup(t, true)
+	if _, err := e.w.Write("claude", "", "a.md", "# A\n\ncontenido único de a", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.w.Write("claude", "", "b.md", "# B\n\nenlaza [[a]]", ""); err != nil {
+		t.Fatal(err)
+	}
+	res, bl, err := e.w.Delete("claude", "claude-code", "a.md", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Path != "a.md" || res.Commit == "" {
+		t.Fatalf("res=%+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(e.root, "a.md")); !os.IsNotExist(err) {
+		t.Fatalf("a.md sigue en disco: %v", err)
+	}
+	if got := gitOut(t, e.root, "log", "-1", "--format=%an|%s"); got != "claude via Scriba|claude: borra a.md" {
+		t.Fatalf("log: %q", got)
+	}
+	if n := e.pushes.Load(); n != 3 { // los dos Write y el Delete
+		t.Fatalf("pushes=%d", n)
+	}
+	if len(bl) != 1 || bl[0].Path != "b.md" {
+		t.Fatalf("backlinks: %+v", bl)
+	}
+	refs, err := e.ix.Refs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range refs {
+		if r.Path == "a.md" {
+			t.Fatal("el índice conserva a.md")
+		}
+	}
+}
+
+// TestDeleteMensajeExplicito: el mensaje propio se usa en el commit tal cual.
+func TestDeleteMensajeExplicito(t *testing.T) {
+	e := setup(t, true)
+	if _, err := e.w.Write("claude", "", "a.md", "a", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.w.Delete("claude", "", "a.md", "mensaje propio"); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitOut(t, e.root, "log", "-1", "--format=%s"); got != "mensaje propio" {
+		t.Fatalf("mensaje: %q", got)
+	}
+}
+
+// TestDeleteInexistente: borrar una nota que no existe devuelve fs.ErrNotExist.
+func TestDeleteInexistente(t *testing.T) {
+	e := setup(t, true)
+	if _, _, err := e.w.Delete("a", "", "no.md", ""); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+// TestDeleteRutasInvalidas: el README de la raíz (con cualquier capitalización),
+// las rutas prohibidas de siempre y los directorios no se borran.
+func TestDeleteRutasInvalidas(t *testing.T) {
+	e := setup(t, true)
+	if err := os.Mkdir(filepath.Join(e.root, "dir.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"README.md", "readme.md", "_templates/x.md", "../x.md", "dir.md"} {
+		if _, _, err := e.w.Delete("a", "", p, ""); !errors.Is(err, ErrInvalidPath) {
+			t.Errorf("%q: err=%v", p, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(e.root, "dir.md")); err != nil {
+		t.Fatalf("dir.md borrado: %v", err)
+	}
+}
+
+// TestDeleteActividadYOnDelete: el borrado registra su fila de actividad con resumen
+// (todo el contenido como eliminado) y dispara OnDelete con path y agent.
+func TestDeleteActividadYOnDelete(t *testing.T) {
+	e := setup(t, true)
+	var gotPath, gotAgent string
+	e.w.cfg.OnDelete = func(path, agent string) { gotPath, gotAgent = path, agent }
+	if _, err := e.w.Write("claude", "", "a.md", "uno\ndos", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.w.Delete("claude", "claude-code", "a.md", "motivo"); err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "a.md" || gotAgent != "claude" {
+		t.Fatalf("OnDelete = %q %q", gotPath, gotAgent)
+	}
+	row := e.act.rows[len(e.act.rows)-1]
+	if row.Action != "delete" || row.Agent != "claude" || row.Client != "claude-code" || row.Path != "a.md" || row.Message != "motivo" {
+		t.Fatalf("fila: %+v", row)
+	}
+	if row.Summary == "" {
+		t.Fatal("resumen vacío")
+	}
+	if s := decodeSummary(t, row); s.Added != 0 || s.Removed != 2 {
+		t.Fatalf("resumen delete: %+v", s)
+	}
+}
+
+// TestDeleteSinGit: sin repo git el borrado funciona y no hay commit ni push.
+func TestDeleteSinGit(t *testing.T) {
+	e := setup(t, false)
+	if _, err := e.w.Write("a", "", "x.md", "hola mundo", ""); err != nil {
+		t.Fatal(err)
+	}
+	res, _, err := e.w.Delete("a", "", "x.md", "")
+	if err != nil || res.Commit != "" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if _, err := os.Stat(filepath.Join(e.root, "x.md")); !os.IsNotExist(err) {
+		t.Fatalf("x.md sigue en disco: %v", err)
+	}
+	if n := e.pushes.Load(); n != 0 {
+		t.Fatalf("push sin git: %d", n)
+	}
+}
+
+// TestDeleteCommitFallidoRegistraActividad: si el commit falla tras borrar el archivo,
+// Delete devuelve el error pero la nota ya está fuera y su fila de actividad ya quedó
+// (el aviso de OnDelete ya la marcó: el Publisher descartaría una fila posterior).
+func TestDeleteCommitFallidoRegistraActividad(t *testing.T) {
+	e := setup(t, true)
+	if _, err := e.w.Write("claude", "", "a.md", "contenido", ""); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(e.root, ".git", "index.lock")
+	if err := os.WriteFile(lock, []byte{}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(lock)
+	if _, _, err := e.w.Delete("claude", "", "a.md", ""); err == nil {
+		t.Fatal("Delete con index.lock debía fallar")
+	}
+	if _, err := os.Stat(filepath.Join(e.root, "a.md")); !os.IsNotExist(err) {
+		t.Fatalf("a.md sigue en disco: %v", err)
+	}
+	row := e.act.rows[len(e.act.rows)-1]
+	if row.Action != "delete" || row.Path != "a.md" || row.Agent != "claude" {
+		t.Fatalf("fila: %+v", row)
 	}
 }

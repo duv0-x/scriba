@@ -224,7 +224,7 @@ func TestTools(t *testing.T) {
 		names = append(names, tl.Name)
 	}
 	slices.Sort(names)
-	want := []string{"kb_append", "kb_backlinks", "kb_list", "kb_log_journal", "kb_open", "kb_read", "kb_search", "kb_write"}
+	want := []string{"kb_append", "kb_backlinks", "kb_delete", "kb_list", "kb_log_journal", "kb_open", "kb_read", "kb_search", "kb_write"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("tools = %v", names)
 	}
@@ -286,6 +286,53 @@ func TestTools(t *testing.T) {
 	}
 	if b, err := os.ReadFile(filepath.Join(e.root, "journal", "2026-11-16.md")); err != nil || !strings.Contains(string(b), "## Sesión") {
 		t.Fatalf("journal: %v %s", err, b)
+	}
+}
+
+// TestDelete: kb_delete borra la nota, commitea y devuelve los backlinks que quedan rotos.
+func TestDelete(t *testing.T) {
+	e := setup(t, "http://scriba.test/")
+	cs := e.connect(t, "tok-a")
+
+	var w writeOut
+	call(t, cs, "kb_write", map[string]any{"path": "decisions/a.md",
+		"content": "---\ntitle: Nota A\ntype: decisions\n---\n\n# Nota A\n"}, &w)
+	call(t, cs, "kb_write", map[string]any{"path": "decisions/b.md",
+		"content": "---\ntitle: Nota B\ntype: decisions\n---\n\n# Nota B\n\nVe [[a]].\n"}, &w)
+
+	var d deleteOut
+	r := call(t, cs, "kb_delete", map[string]any{"path": "decisions/a.md"}, &d)
+	if r.IsError || d.Commit == "" || d.Path != "decisions/a.md" {
+		t.Fatalf("kb_delete: %+v %s", d, text(r))
+	}
+	if len(d.BrokenBacklinks) != 1 || d.BrokenBacklinks[0] != (ref{Path: "decisions/b.md", Title: "Nota B"}) {
+		t.Fatalf("broken_backlinks: %+v", d.BrokenBacklinks)
+	}
+	if _, err := os.Stat(filepath.Join(e.root, "decisions", "a.md")); !os.IsNotExist(err) {
+		t.Fatalf("el archivo sigue existiendo (err %v)", err)
+	}
+	log := git(t, e.root, "log", "-1", "--format=%an|%s")
+	if strings.TrimSpace(log) != "claude via Scriba|claude: borra decisions/a.md" {
+		t.Fatalf("commit: %s", log)
+	}
+	// La fila de actividad del borrado lleva Action "delete".
+	var rows []state.Activity
+	for _, row := range e.act.rows {
+		if row.Action == "delete" {
+			rows = append(rows, row)
+		}
+	}
+	if len(rows) != 1 || rows[0].Agent != "claude" || rows[0].Path != "decisions/a.md" {
+		t.Fatalf("actividad: %+v", e.act.rows)
+	}
+
+	if r := call(t, cs, "kb_delete", map[string]any{"path": "decisions/a.md"}, nil); !r.IsError || !strings.Contains(text(r), "no existe") {
+		t.Fatalf("kb_delete repetido: %v %s", r.IsError, text(r))
+	}
+	for _, p := range []string{"README.md", "_templates/ticket.md"} {
+		if r := call(t, cs, "kb_delete", map[string]any{"path": p}, nil); !r.IsError || !strings.Contains(text(r), "ruta no permitida") {
+			t.Fatalf("kb_delete %s: %v %s", p, r.IsError, text(r))
+		}
 	}
 }
 

@@ -175,16 +175,25 @@ func (r *Registry) open(slug string) (*KB, error) {
 	presence := events.NewPresence(60*time.Second, nil)
 	// El Publisher une el aviso del writer y el del watcher de una misma escritura.
 	pub := events.NewPublisher(bus, presence, 2*time.Second, nil)
-	onDisk := func(path string, deleted bool) {
-		if deleted {
-			if err := r.cfg.State.ForgetPath(slug, path); err != nil {
-				slog.Warn("olvidar lecturas de nota borrada", "path", path, "err", err)
-			}
-			if err := r.cfg.State.AddActivity(slug, state.Activity{TS: time.Now(), Action: "delete", Path: path}); err != nil {
-				slog.Warn("registrar borrado", "path", path, "err", err)
-			}
+	forget := func(path string) {
+		if err := r.cfg.State.ForgetPath(slug, path); err != nil {
+			slog.Warn("olvidar lecturas de nota borrada", "path", path, "err", err)
 		}
-		pub.Disk(path, deleted)
+	}
+	// Un borrado de kb_delete ya lo registró el writer con su agente (ADR-016): Disk
+	// solo devuelve true para los que vienen de fuera de Scriba.
+	onDisk := func(path string, deleted bool) {
+		if !pub.Disk(path, deleted) {
+			return
+		}
+		forget(path)
+		if err := r.cfg.State.AddActivity(slug, state.Activity{TS: time.Now(), Action: "delete", Path: path}); err != nil {
+			slog.Warn("registrar borrado", "path", path, "err", err)
+		}
+	}
+	onDelete := func(path, agent string) {
+		forget(path)
+		pub.AgentDeleted(path, agent)
 	}
 
 	kctx, cancel := context.WithCancel(r.ctx)
@@ -212,7 +221,7 @@ func (r *Registry) open(slug string) (*KB, error) {
 	pusher.Lock = &gitMu
 	k.pusher = pusher
 	k.gitMu = &gitMu
-	k.W = writer.New(writer.Config{V: v, Ix: ix, Act: activity{r.cfg.State, slug}, Loc: r.cfg.Loc, GitMu: &gitMu, Push: pusher.Trigger, OnChange: pub.Agent})
+	k.W = writer.New(writer.Config{V: v, Ix: ix, Act: activity{r.cfg.State, slug}, Loc: r.cfg.Loc, GitMu: &gitMu, Push: pusher.Trigger, OnChange: pub.Agent, OnDelete: onDelete})
 	pusher.BeforePull = k.W.FlushPendingHeld
 	// Un proceso que murió con commits web diferidos deja rutas sin commit (ADR-014).
 	if err := k.W.Sweep(); err != nil {
