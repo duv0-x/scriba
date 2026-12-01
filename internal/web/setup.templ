@@ -170,7 +170,7 @@ templ ghStartForm() {
 
 // ghWaiting es la parte del device flow que htmx refresca; solo lleva el user_code, nunca el device_code.
 templ ghWaiting(d pendingDevice) {
-	<div class="wait" hx-get="/conectores/github/estado" hx-trigger={ pollEvery(d) } hx-swap="outerHTML">
+	<div class="wait" hx-get="/conectores/github/estado" hx-trigger={ pollEvery(d) } hx-swap="outerHTML transition:false">
 		<p class="desc">Abre GitHub, pega este código y autoriza a Scriba:</p>
 		<div class="row">
 			<code class="user-code">{ d.userCode }</code>
@@ -235,7 +235,7 @@ templ kindleCard(k kindleView) {
 
 // kindleButton envía por htmx; la respuesta (kindleResult) lo reemplaza sin recargar la página.
 templ kindleButton(action, label string) {
-	<button class="btn" type="button" hx-post={ action } hx-target="this" hx-swap="outerHTML">{ label }</button>
+	<button class="btn" type="button" hx-post={ action } hx-target="this" hx-swap="outerHTML transition:false">{ label }</button>
 }
 
 // kindleResult es el estado que reemplaza al botón: msg vacío = enviado.

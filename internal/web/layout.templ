@@ -11,6 +11,9 @@ templ layout(sh shell, title string, content templ.Component) {
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
 			<title>{ title }</title>
 			<link rel="icon" href={ asset("favicon.svg") } type="image/svg+xml"/>
+			<meta name="htmx-config" content="transitions:true"/>
+			<link rel="preload" href="/static/fonts/literata-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin/>
+			<link rel="preload" href="/static/fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin/>
 			<link rel="stylesheet" href={ asset("app.css") }/>
 			<script src={ asset("htmx.min.js") } defer></script>
 			<script src={ asset("live.js") } defer></script>
@@ -40,6 +43,7 @@ templ layout(sh shell, title string, content templ.Component) {
 								hx-get={ kbBase(ctx) + "/buscar" }
 								hx-trigger="input changed delay:150ms, search"
 								hx-target="#resultados"
+								hx-swap="innerHTML transition:false"
 							/>
 							<kbd>⌘K</kbd>
 							<div class="results" id="resultados"></div>

@@ -134,6 +134,12 @@
       animation: none !important;
       scroll-behavior: auto !important;
     }
+    /* El selector * no alcanza los pseudo-elementos de las View Transitions. */
+    ::view-transition-group(*),
+    ::view-transition-old(*),
+    ::view-transition-new(*) {
+      animation: none !important;
+    }
   }
 }
 
@@ -504,6 +510,16 @@
     overflow-y: auto;
     /* Para que .aside mida su alto máximo en cqh contra la vista, no contra la página. */
     container-type: size;
+    /* ADR-017: solo la vista funde al navegar. */
+    view-transition-name: view;
+  }
+  ::view-transition-group(root) {
+    animation: none;
+  }
+  ::view-transition-group(view),
+  ::view-transition-old(view),
+  ::view-transition-new(view) {
+    animation-duration: 120ms;
   }
   .view:focus {
     outline: none;
