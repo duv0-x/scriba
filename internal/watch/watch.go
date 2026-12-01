@@ -68,6 +68,12 @@ func Run(ctx context.Context, v *vault.Vault, ix *index.Index, onChange func(pat
 				// se trata como posible directorio y se purgan sus notas del índice.
 				if name := filepath.Base(ev.Name); !strings.HasSuffix(name, ".md") && !skipDir(name) {
 					purgeDir(v, ix, ev.Name, onChange)
+					// purgeDir ya avisó de sus notas: las que quedaban en cola se avisarían dos veces.
+					for p := range pending {
+						if strings.HasPrefix(p, ev.Name+string(filepath.Separator)) {
+							delete(pending, p)
+						}
+					}
 				}
 			}
 		case now := <-tick.C:

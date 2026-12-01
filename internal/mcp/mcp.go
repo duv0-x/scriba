@@ -116,6 +116,18 @@ func agentOf(req *sdk.CallToolRequest) (string, error) {
 	return req.Extra.TokenInfo.UserID, nil
 }
 
+// clientOf devuelve el nombre del cliente MCP (clientInfo del initialize), o "".
+func clientOf(req *sdk.CallToolRequest) string {
+	if req.Session == nil {
+		return ""
+	}
+	p := req.Session.InitializeParams()
+	if p == nil || p.ClientInfo == nil {
+		return ""
+	}
+	return p.ClientInfo.Name
+}
+
 // kbOf saca la KB que el handler resolvió para el token de la petición.
 func kbOf(req *sdk.CallToolRequest) (*kbs.KB, error) {
 	if req.Extra != nil && req.Extra.TokenInfo != nil {
@@ -328,7 +340,7 @@ func newServer(cfg Config) *sdk.Server {
 			if err != nil {
 				return nil, writeOut{}, err
 			}
-			res, err := k.W.Write(agent, in.Path, in.Content, in.Message)
+			res, err := k.W.Write(agent, clientOf(req), in.Path, in.Content, in.Message)
 			return writeResult(req, k.Slug, in.Path, res, err)
 		})
 
@@ -343,7 +355,7 @@ func newServer(cfg Config) *sdk.Server {
 			if err != nil {
 				return nil, writeOut{}, err
 			}
-			res, err := k.W.Append(agent, in.Path, in.Content)
+			res, err := k.W.Append(agent, clientOf(req), in.Path, in.Content)
 			return writeResult(req, k.Slug, in.Path, res, err)
 		})
 
@@ -358,7 +370,7 @@ func newServer(cfg Config) *sdk.Server {
 			if err != nil {
 				return nil, writeOut{}, err
 			}
-			res, err := k.W.LogJournal(agent, in.Title, in.Body, cfg.Now())
+			res, err := k.W.LogJournal(agent, clientOf(req), in.Title, in.Body, cfg.Now())
 			return writeResult(req, k.Slug, res.Path, res, err)
 		})
 

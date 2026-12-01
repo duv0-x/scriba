@@ -72,7 +72,7 @@ func TestKBsCrearBuscarBorrar(t *testing.T) {
 
 	// Aislamiento: una nota de prueba no aparece al buscar en la KB por defecto.
 	k, _ := e.reg.Get("prueba")
-	if _, err := k.W.Write("test", "notas/solo-prueba.md", "# Zanahoria\n", ""); err != nil {
+	if _, err := k.W.Write("test", "", "notas/solo-prueba.md", "# Zanahoria\n", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, body := get(t, e.h, "/k/prueba/buscar?q=zanahoria", nil); !strings.Contains(body, "solo-prueba") {

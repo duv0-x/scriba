@@ -8,6 +8,7 @@ package writer
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -23,12 +24,14 @@ import (
 
 	"github.com/duv0-x/scriba/internal/gitvault"
 	"github.com/duv0-x/scriba/internal/index"
+	"github.com/duv0-x/scriba/internal/notediff"
+	"github.com/duv0-x/scriba/internal/state"
 	"github.com/duv0-x/scriba/internal/vault"
 )
 
-// Activity registra lo que hace cada agente (lo implementa state).
+// Activity registra lo que hace cada agente (lo implementa kbs sobre state).
 type Activity interface {
-	AddActivity(ts time.Time, agent, action, path string) error
+	AddActivity(a state.Activity) error
 }
 
 // Config son las dependencias del Writer.
@@ -56,7 +59,10 @@ type Writer struct {
 	closed  bool                      // tras Close, Autosave commitea al momento
 }
 
-type pendingCommit struct{ t *time.Timer }
+type pendingCommit struct {
+	t   *time.Timer
+	old string // contenido anterior al primer autosave pendiente (para el resumen del flush)
+}
 
 var (
 	ErrInvalidPath = errors.New("writer: ruta no permitida")
@@ -91,8 +97,8 @@ func New(cfg Config) *Writer {
 	return &Writer{mu: cfg.GitMu, cfg: cfg, pending: map[string]*pendingCommit{}}
 }
 
-// Write crea o reemplaza la nota path con content.
-func (w *Writer) Write(agent, path, content, message string) (Result, error) {
+// Write crea o reemplaza la nota path con content. client es el cliente MCP ("" si no hay).
+func (w *Writer) Write(agent, client, path, content, message string) (Result, error) {
 	if err := checkContent(content); err != nil {
 		return Result{}, err
 	}
@@ -102,12 +108,15 @@ func (w *Writer) Write(agent, path, content, message string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	created := !exists(abs)
+	old, created, err := readExisting(abs)
+	if err != nil {
+		return Result{}, err
+	}
 	action := "write"
 	if created {
 		action = "create"
 	}
-	return w.save(agent, path, abs, content, message, action, created, time.Now(), false)
+	return w.save(agent, client, path, abs, old, content, message, action, created, time.Now(), false)
 }
 
 // ErrConflict indica que la nota cambió desde que se leyó (bloqueo optimista del editor web).
@@ -117,7 +126,7 @@ var ErrConflict = errors.New("writer: la nota cambió desde que se abrió")
 // La comparación ocurre bajo el mismo lock que las escrituras de los agentes, así un cambio
 // de un agente nunca se pisa. El commit es inmediato (sin uso en la web desde ADR-014; se conserva con su test).
 func (w *Writer) WriteIfUnchanged(agent, path, content, message, base string) (Result, error) {
-	return w.writeIfUnchanged(agent, path, content, message, base, false)
+	return w.writeIfUnchanged(agent, "", path, content, message, base, false)
 }
 
 // Autosave reemplaza path como WriteIfUnchanged, con autor WebAgent, pero difiere el commit:
@@ -125,10 +134,10 @@ func (w *Writer) WriteIfUnchanged(agent, path, content, message, base string) (R
 // con Close o justo antes de cualquier otra escritura de esa ruta. El archivo, el índice
 // y OnChange se actualizan al momento.
 func (w *Writer) Autosave(path, content, base string) (Result, error) {
-	return w.writeIfUnchanged(WebAgent, path, content, "", base, true)
+	return w.writeIfUnchanged(WebAgent, "", path, content, "", base, true)
 }
 
-func (w *Writer) writeIfUnchanged(agent, path, content, message, base string, deferred bool) (Result, error) {
+func (w *Writer) writeIfUnchanged(agent, client, path, content, message, base string, deferred bool) (Result, error) {
 	if err := checkContent(content); err != nil {
 		return Result{}, err
 	}
@@ -145,11 +154,11 @@ func (w *Writer) writeIfUnchanged(agent, path, content, message, base string, de
 	if sum := sha256.Sum256(cur); hex.EncodeToString(sum[:]) != base {
 		return Result{}, ErrConflict
 	}
-	return w.save(agent, path, abs, content, message, "write", false, time.Now(), deferred)
+	return w.save(agent, client, path, abs, string(cur), content, message, "write", false, time.Now(), deferred)
 }
 
 // Append añade content al final de path, separado por una línea en blanco; crea la nota si no existe.
-func (w *Writer) Append(agent, path, content string) (Result, error) {
+func (w *Writer) Append(agent, client, path, content string) (Result, error) {
 	if err := checkContent(content); err != nil {
 		return Result{}, err
 	}
@@ -166,11 +175,11 @@ func (w *Writer) Append(agent, path, content string) (Result, error) {
 	if !created {
 		content = strings.TrimRight(old, "\n") + "\n\n" + content
 	}
-	return w.save(agent, path, abs, content, "", "append", created, time.Now(), false)
+	return w.save(agent, client, path, abs, old, content, "", "append", created, time.Now(), false)
 }
 
 // LogJournal añade una sección "## title" con body a journal/YYYY-MM-DD.md (fecha de now en Loc).
-func (w *Writer) LogJournal(agent, title, body string, now time.Time) (Result, error) {
+func (w *Writer) LogJournal(agent, client, title, body string, now time.Time) (Result, error) {
 	title = strings.TrimSpace(title)
 	if title == "" || strings.ContainsAny(title, "\r\n") {
 		return Result{}, fmt.Errorf("writer: título de journal inválido")
@@ -190,11 +199,13 @@ func (w *Writer) LogJournal(agent, title, body string, now time.Time) (Result, e
 	if err != nil {
 		return Result{}, err
 	}
+	// Con la nota nueva, el resumen compara con la cabecera que genera el writer: así
+	// solo cuenta la entrada, no su frontmatter.
 	if created {
 		old = "---\ndate: " + day + "\ntype: journal\n---\n\n# " + day + "\n"
 	}
 	content := strings.TrimRight(old, "\n") + "\n\n## " + title + "\n\n" + strings.TrimSpace(body) + "\n"
-	return w.save(agent, p, abs, content, "", "journal", created, now, false)
+	return w.save(agent, client, p, abs, old, content, "", "journal", created, now, false)
 }
 
 // save escribe, reindexa, avisa del cambio, hace commit (con deferred solo lo agenda),
@@ -203,7 +214,7 @@ func (w *Writer) LogJournal(agent, title, body string, now time.Time) (Result, e
 // Una vez escrito el archivo, los fallos del índice y de la actividad solo se registran:
 // la nota ya está en disco (y en git, o pendiente de su commit diferido) y el watcher
 // la reindexa.
-func (w *Writer) save(agent, rel, abs, content, message, action string, created bool, now time.Time, deferred bool) (Result, error) {
+func (w *Writer) save(agent, client, rel, abs, old, content, message, action string, created bool, now time.Time, deferred bool) (Result, error) {
 	if len(content) > MaxBytes {
 		return Result{}, fmt.Errorf("%w: %d bytes (máximo %d)", ErrTooLarge, len(content), MaxBytes)
 	}
@@ -216,6 +227,7 @@ func (w *Writer) save(agent, rel, abs, content, message, action string, created 
 		}
 	}
 	content = strings.TrimRight(content, "\n") + "\n"
+	summary := summaryJSON(old, content)
 	sum := sha256.Sum256([]byte(content))
 	h := hex.EncodeToString(sum[:])
 	if err := atomicWrite(abs, []byte(content)); err != nil {
@@ -236,17 +248,18 @@ func (w *Writer) save(agent, rel, abs, content, message, action string, created 
 	if gitvault.IsRepo(w.cfg.V.Root) {
 		if deferred && !w.closed {
 			// Sin commit: se (re)agenda el commit diferido de esta ruta.
-			w.schedule(rel)
+			w.schedule(rel, old)
 			scheduled = true
 		} else {
-			if message == "" {
+			msg := message
+			if msg == "" {
 				verb := "actualiza"
 				if created {
 					verb = "crea"
 				}
-				message = agent + ": " + verb + " " + rel
+				msg = agent + ": " + verb + " " + rel
 			}
-			hash, ok, err := gitvault.CommitPaths(w.cfg.V.Root, agent, message, rel)
+			hash, ok, err := gitvault.CommitPaths(w.cfg.V.Root, agent, msg, rel)
 			if err != nil {
 				return res, fmt.Errorf("writer: commit: %w", err)
 			}
@@ -260,20 +273,34 @@ func (w *Writer) save(agent, rel, abs, content, message, action string, created 
 	}
 	// Los guardados diferidos registran su actividad en flushLocked, una vez por commit
 	// y no por guardado: con autosave cada pocos segundos, state.db crecería sin parar.
+	// Message es solo el mensaje explícito del agente; el automático del commit no va.
 	if w.cfg.Act != nil && !scheduled {
-		if err := w.cfg.Act.AddActivity(now, agent, action, rel); err != nil {
+		a := state.Activity{TS: now, Agent: agent, Client: client, Action: action, Path: rel, Message: message, Summary: summary}
+		if err := w.cfg.Act.AddActivity(a); err != nil {
 			slog.Warn("writer: registrar actividad", "path", rel, "agent", agent, "err", err)
 		}
 	}
 	return res, nil
 }
 
-// schedule (re)programa el commit diferido de rel. Requiere w.mu.
-func (w *Writer) schedule(rel string) {
+// summaryJSON resume el cambio old → cur como JSON de notediff.Summary ("" si no se puede).
+func summaryJSON(old, cur string) string {
+	b, err := json.Marshal(notediff.Compute(old, cur))
+	if err != nil {
+		slog.Warn("writer: resumen del cambio", "err", err)
+		return ""
+	}
+	return string(b)
+}
+
+// schedule (re)programa el commit diferido de rel. Requiere w.mu. El resumen del flush
+// compara con el contenido anterior al primer autosave pendiente.
+func (w *Writer) schedule(rel, old string) {
 	if p := w.pending[rel]; p != nil {
 		p.t.Stop()
+		old = p.old
 	}
-	p := &pendingCommit{}
+	p := &pendingCommit{old: old}
 	p.t = time.AfterFunc(w.cfg.WebIdle, func() { w.flushIf(rel, p) }) // flushIf espera a w.mu: p.t ya está asignado
 	w.pending[rel] = p
 }
@@ -304,14 +331,21 @@ func (w *Writer) flushLocked(rel string) error {
 		return nil
 	}
 	p.t.Stop()
+	old := p.old
 	delete(w.pending, rel)
 	// El pendiente ya se borró: si el commit falla, el cambio queda en disco y lo
 	// recoge el barrido del arranque (Sweep) o el siguiente commit de esta ruta.
+	// El resumen compara el contenido anterior al primer autosave con el actual.
+	summary := ""
+	if cur, rerr := os.ReadFile(filepath.Join(w.cfg.V.Root, filepath.FromSlash(rel))); rerr == nil {
+		summary = summaryJSON(old, string(cur))
+	}
 	_, ok, err := gitvault.CommitPaths(w.cfg.V.Root, WebAgent, WebAgent+": actualiza "+rel, rel)
 	// La actividad del guardado web se registra aquí, una vez por commit, también si
 	// el commit falla: la escritura ya ocurrió.
 	if w.cfg.Act != nil {
-		if aerr := w.cfg.Act.AddActivity(time.Now(), WebAgent, "write", rel); aerr != nil {
+		a := state.Activity{TS: time.Now(), Agent: WebAgent, Action: "write", Path: rel, Summary: summary}
+		if aerr := w.cfg.Act.AddActivity(a); aerr != nil {
 			slog.Warn("writer: registrar actividad", "path", rel, "agent", WebAgent, "err", aerr)
 		}
 	}
@@ -433,11 +467,6 @@ func checkContent(s string) error {
 		return errors.New("writer: el contenido no es UTF-8 válido")
 	}
 	return nil
-}
-
-func exists(abs string) bool {
-	_, err := os.Stat(abs)
-	return err == nil
 }
 
 // readExisting devuelve el contenido actual y created=true si el archivo no existe.

@@ -2,9 +2,11 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/http"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -14,6 +16,9 @@ import (
 
 	"github.com/duv0-x/scriba/internal/gitvault"
 	"github.com/duv0-x/scriba/internal/index"
+	"github.com/duv0-x/scriba/internal/notediff"
+	"github.com/duv0-x/scriba/internal/state"
+	"github.com/duv0-x/scriba/internal/writer"
 )
 
 // heatWeeks son las columnas del heatmap: 52 semanas completas más la actual.
@@ -32,14 +37,22 @@ type heatCell struct {
 	Future bool // día posterior a hoy: celda invisible
 }
 
+// feedItem es una entrada del panel "Actividad reciente" (ADR-015).
 type feedItem struct {
-	Who   string
-	Agent bool
-	Verb  string // "creó", "actualizó" o el asunto truncado
-	Title string
-	Href  string // "" = la nota ya no está en el índice
-	Ago   string
-	At    time.Time
+	Who     string // agente; "" = borrado detectado en disco
+	Client  string // "Claude Code"…; "" = desconocido o fila vieja
+	Verb    string
+	Folder  string // "tickets/personal/"; "" en la raíz o en filas viejas
+	Title   string
+	Href    string // "" = la nota ya no está en el índice
+	Section string // journal: título de la sección registrada
+	Diff    string // "+3 −1 líneas"
+	Changes []string
+	Message string
+	Ago     string
+	At      time.Time
+	Count   int        // nº de notas distintas de una ráfaga; 0 = entrada simple
+	Items   []feedItem // la ráfaga, desplegable (cada una sin Who/Client/Verb/Message repetidos)
 }
 
 type storageSeg struct {
@@ -125,18 +138,12 @@ func (s *kbServer) dashData(ctx context.Context, now time.Time) (dashData, error
 
 	heatmap(&d, gs.days, refs, start, today)
 
-	for _, c := range gs.feed {
-		it := feedItem{Who: c.Author, Agent: c.Agent, Verb: verbOf(c.Subject), At: c.At, Ago: hace(c.At, now)}
-		for _, f := range c.Files {
-			if strings.HasSuffix(f, ".md") {
-				it.Title = f
-				if t, ok := titles[f]; ok {
-					it.Title, it.Href = t, string(noteHref(ctx, f))
-				}
-				break
-			}
+	if s.State != nil {
+		rows, err := s.State.Activity(s.Slug, time.Unix(0, 0), 200)
+		if err != nil {
+			return d, err
 		}
-		d.Feed = append(d.Feed, it)
+		d.Feed = feed(ctx, rows, titles, now)
 	}
 
 	d.Storage = ds.storage
@@ -187,8 +194,8 @@ func heatmap(d *dashData, commits map[string]int, refs []index.NoteRef, start, t
 }
 
 type gitStat struct {
-	week, feed []gitvault.Commit // commits desde weekAgo; los 12 últimos
-	days       map[string]int    // commits por día desde el inicio del heatmap
+	week []gitvault.Commit // commits desde weekAgo
+	days map[string]int    // commits por día desde el inicio del heatmap
 }
 
 // shortcut: caché global como diskCache; se invalida al cambiar HEAD o el día (1 proceso git por petición).
@@ -210,9 +217,6 @@ func gitStats(ctx context.Context, root string, weekAgo, start time.Time) (gitSt
 	var st gitStat
 	var err error
 	if st.week, err = gitvault.Log(ctx, root, weekAgo, 0); err != nil {
-		return st, err
-	}
-	if st.feed, err = gitvault.Log(ctx, root, time.Time{}, 12); err != nil {
 		return st, err
 	}
 	if st.days, err = gitvault.DayCounts(ctx, root, start); err != nil {
@@ -355,22 +359,185 @@ func noteDay(s string) (time.Time, bool) {
 	return t, err == nil
 }
 
-// verbOf deriva el verbo del asunto ("claude: crea journal/x.md" → "creó").
-func verbOf(subject string) string {
-	s := subject
-	if _, after, ok := strings.Cut(s, ": "); ok {
-		s = after
+// feed arma las entradas del panel desde la tabla activity (ADR-015): como mucho 12,
+// con las ráfagas de filas seguidas del mismo agente, acción y mensaje contadas como una.
+func feed(ctx context.Context, rows []state.Activity, titles map[string]string, now time.Time) []feedItem {
+	var out []feedItem
+	for i := 0; i < len(rows) && len(out) < 12; {
+		n := 1
+		if rows[i].Message != "" {
+			for i+n < len(rows) && rows[i+n].Agent == rows[i].Agent &&
+				rows[i+n].Action == rows[i].Action && rows[i+n].Message == rows[i].Message {
+				n++
+			}
+		}
+		if n == 1 {
+			out = append(out, feedEntry(ctx, rows[i], titles, now))
+			i++
+			continue
+		}
+		out = append(out, feedBurst(ctx, rows[i:i+n], titles, now))
+		i += n
 	}
+	return out
+}
+
+// feedEntry convierte una fila en una entrada simple.
+func feedEntry(ctx context.Context, a state.Activity, titles map[string]string, now time.Time) feedItem {
+	it := feedItem{
+		Who: a.Agent, Verb: verbOf(a.Action, a.Agent), Message: a.Message,
+		At: a.TS, Ago: hace(a.TS, now),
+	}
+	if t, ok := titles[a.Path]; ok {
+		it.Title, it.Href = t, string(noteHref(ctx, a.Path))
+	} else {
+		it.Title = a.Path
+	}
+	sum, ok := summaryOf(a)
+	if !ok {
+		return it // fila vieja: sin cliente, carpeta, diff ni cambios
+	}
+	it.Client = clientLabel(a.Client)
+	if d := path.Dir(a.Path); d != "." {
+		it.Folder = d + "/"
+	}
+	if _, indexed := titles[a.Path]; !indexed {
+		it.Title = strings.TrimSuffix(path.Base(a.Path), ".md")
+	}
+	it.Title = datedLabel(a.Path, it.Title)
+	it.Diff, it.Changes = diffOf(a.Action, sum)
+	if a.Action == "journal" {
+		for _, s := range sum.Sections {
+			if s.New {
+				it.Section = s.Title
+				break
+			}
+		}
+	}
+	return it
+}
+
+// feedBurst agrupa filas consecutivas del mismo agente, acción y mensaje en una entrada
+// desplegable; la primera (la más reciente) pinta quién, cuándo y qué mensaje.
+func feedBurst(ctx context.Context, rows []state.Activity, titles map[string]string, now time.Time) feedItem {
+	first := feedEntry(ctx, rows[0], titles, now)
+	out := feedItem{
+		Who: first.Who, Client: first.Client, Verb: first.Verb, Message: first.Message,
+		At: first.At, Ago: first.Ago, Items: make([]feedItem, 0, len(rows)),
+	}
+	paths, folders := map[string]bool{}, map[string]bool{}
+	for _, r := range rows {
+		it := feedEntry(ctx, r, titles, now)
+		out.Items = append(out.Items, it)
+		paths[r.Path] = true
+		folders[it.Folder] = true
+	}
+	out.Count = len(paths)
+	out.Title = fmt.Sprintf("%d notas", out.Count)
 	switch {
-	case strings.HasPrefix(s, "crea "):
+	case out.Count == 1: // la misma nota repetida: no es "1 nota"
+		out.Title, out.Folder, out.Href = first.Title, first.Folder, first.Href
+		out.Diff = fmt.Sprintf("%d escrituras", len(rows))
+	case len(folders) == 1:
+		for f := range folders {
+			out.Folder = f
+		}
+	}
+	return out
+}
+
+// verbOf deriva el verbo que se pinta de la acción registrada (ADR-015).
+func verbOf(action, agent string) string {
+	switch action {
+	case "create":
 		return "creó"
-	case strings.HasPrefix(s, "actualiza "):
-		return "actualizó"
+	case "write":
+		if agent == writer.WebAgent {
+			return "editó desde la web"
+		}
+		return "editó"
+	case "append":
+		return "añadió una sección a"
+	case "journal":
+		return "registró en el journal"
+	case "delete":
+		return "borró"
 	}
-	if r := []rune(subject); len(r) > 60 {
-		return string(r[:59]) + "…"
+	return action
+}
+
+// clientLabel nombra el harness del agente para distinguirlo cuando comparte token.
+func clientLabel(name string) string {
+	switch name {
+	case "claude-code":
+		return "Claude Code"
+	case "kimi-code", "kimi":
+		return "Kimi Code"
+	case "opencode":
+		return "opencode"
 	}
-	return subject
+	return name
+}
+
+// summaryOf decodifica el resumen del cambio; una fila sin resumen o con JSON roto
+// se pinta como las entradas anteriores a ADR-015.
+func summaryOf(a state.Activity) (notediff.Summary, bool) {
+	var s notediff.Summary
+	if a.Summary == "" {
+		return s, false
+	}
+	if err := json.Unmarshal([]byte(a.Summary), &s); err != nil {
+		return s, false
+	}
+	return s, true
+}
+
+// diffOf traduce el resumen a la línea "+N −M líneas" y a la lista de cambios (máx. 4).
+func diffOf(action string, s notediff.Summary) (string, []string) {
+	var diff string
+	switch {
+	case s.Added == 0 && s.Removed == 0:
+	case action == "create":
+		diff = fmt.Sprintf("+%d líneas", s.Added)
+	default:
+		diff = fmt.Sprintf("+%d −%d líneas", s.Added, s.Removed)
+	}
+	var ch []string
+	if action != "create" && action != "journal" {
+		for _, sec := range s.Sections {
+			if sec.New {
+				ch = append(ch, "nueva sección «"+sec.Title+"»")
+			} else {
+				ch = append(ch, "sección «"+sec.Title+"»")
+			}
+		}
+	}
+	if action != "create" {
+		for _, f := range s.Fields {
+			ch = append(ch, fieldChange(f))
+		}
+	}
+	if len(ch) > 4 {
+		ch = append(ch[:3], fmt.Sprintf("y %d cambios más", len(ch)-3))
+	}
+	return diff, ch
+}
+
+// fieldChange describe un campo del frontmatter; sin los dos valores no adivinamos.
+func fieldChange(f notediff.Field) string {
+	switch f.Op {
+	case "-":
+		return f.Key + " (quitado)"
+	case "+":
+		if f.New != "" {
+			return fmt.Sprintf("%s: %q (nuevo)", f.Key, f.New)
+		}
+	case "~":
+		if f.Old != "" && f.New != "" {
+			return fmt.Sprintf("%s: %q → %q", f.Key, f.Old, f.New)
+		}
+	}
+	return f.Key + " (cambió)"
 }
 
 func hace(t, now time.Time) string {
