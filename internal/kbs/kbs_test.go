@@ -282,7 +282,7 @@ func TestAislamiento(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.W.Write("agente", "notas/x.md", "---\ntitle: X\n---\nzanahoria\n", ""); err != nil {
+	if _, err := a.W.Write("agente", "", "notas/x.md", "---\ntitle: X\n---\nzanahoria\n", ""); err != nil {
 		t.Fatal(err)
 	}
 	ahits, err := a.Ix.Search("zanahoria", 10)
@@ -516,7 +516,7 @@ func TestBarridoAlAbrir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := k.W.Write("claude", "notas/x.md", "primera versión", ""); err != nil {
+	if _, err := k.W.Write("claude", "", "notas/x.md", "primera versión", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Close(); err != nil {
@@ -550,7 +550,7 @@ func TestCloseHaceCommitsWebPendientes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := k.W.Write("claude", "notas/x.md", "primera versión", "")
+	res, err := k.W.Write("claude", "", "notas/x.md", "primera versión", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -573,5 +573,43 @@ func TestCloseHaceCommitsWebPendientes(t *testing.T) {
 	}
 	if got := gitOut(t, vaultDir, "log", "-1", "--format=%an|%s"); got != "web via Scriba|web: actualiza notas/x.md" {
 		t.Fatalf("log tras Close: %q", got)
+	}
+}
+
+// TestBorradoRegistraActividad: borrar un .md del disco (sin pasar por Scriba) deja
+// una fila "delete" en la actividad de la KB (lo ve el watcher).
+func TestBorradoRegistraActividad(t *testing.T) {
+	dir := t.TempDir()
+	st, key := newState(t, dir)
+	r := openRegistry(t, dir, st, key)
+	k, err := r.Create("a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.W.Write("claude", "", "notas/x.md", "primera versión", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(k.V.Root, "notas", "x.md")); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		rows, err := st.Activity("a", time.Now().Add(-time.Hour), 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, a := range rows {
+			if a.Action == "delete" && a.Path == "notas/x.md" {
+				found = true
+			}
+		}
+		if found {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no apareció la fila delete: %+v", rows)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

@@ -72,20 +72,90 @@ templ dashboardPage(d dashData) {
 			<section class="card">
 				<h2>Actividad reciente</h2>
 				if len(d.Feed) == 0 {
-					<p class="empty">Todavía no hay commits en la base.</p>
+					<p class="empty">Todavía no hay actividad en la base.</p>
 				} else {
 					<ul class="activity">
 						for _, it := range d.Feed {
 							<li>
 								<div class="activity-meta">
-									<span class={ "who", templ.KV("agent", it.Agent) }>{ it.Who }</span>
-									<span class="verb">{ it.Verb }</span>
+									if it.Who != "" {
+										<span class="who agent">{ it.Who }</span>
+										if it.Client != "" {
+											<span class="client">({ it.Client })</span>
+										}
+										<span class="verb">{ it.Verb }</span>
+									} else {
+										<span class="verb">Se borró</span>
+									}
 									<time datetime={ it.At.Format(time.RFC3339) }>{ it.Ago }</time>
 								</div>
-								if it.Href != "" {
+								if it.Folder != "" {
+									<span class="folder">{ it.Folder }</span>
+								}
+								if it.Count > 1 {
+									<span class="count">{ it.Title }</span>
+								} else if it.Href != "" {
 									<a href={ templ.SafeURL(it.Href) }>{ it.Title }</a>
 								} else if it.Title != "" {
 									<code>{ it.Title }</code>
+								}
+								if it.Section != "" {
+									<span class="section"> · «{ it.Section }»</span>
+								}
+								if it.Diff != "" || len(it.Changes) > 0 {
+									<p class="diff">
+										if it.Diff != "" {
+											<span class="lines">{ it.Diff }</span>
+										}
+										for i, c := range it.Changes {
+											if it.Diff != "" || i > 0 {
+												{" ·"}
+											}
+											<span class="change">{ c }</span>
+										}
+									</p>
+								}
+								if it.Message != "" {
+									<p class="msg">{ it.Message }</p>
+								}
+								if len(it.Items) > 0 {
+									<details class="burst">
+										<summary>
+											if it.Count == 1 {
+												{ fmt.Sprintf("Ver las %d escrituras", len(it.Items)) }
+											} else {
+												{ fmt.Sprintf("Ver %d notas", it.Count) }
+											}
+										</summary>
+										<ul>
+											for _, sub := range it.Items {
+												<li>
+													if sub.Folder != "" {
+														<span class="folder">{ sub.Folder }</span>
+													}
+													if sub.Href != "" {
+														<a href={ templ.SafeURL(sub.Href) }>{ sub.Title }</a>
+													} else if sub.Title != "" {
+														<code>{ sub.Title }</code>
+													}
+													if sub.Diff != "" || len(sub.Changes) > 0 {
+														<p class="diff">
+															if sub.Diff != "" {
+																<span class="lines">{ sub.Diff }</span>
+															}
+															for i, c := range sub.Changes {
+																if sub.Diff != "" || i > 0 {
+																	{" ·"}
+																}
+																<span class="change">{ c }</span>
+															}
+														</p>
+													}
+													<time datetime={ sub.At.Format(time.RFC3339) }>{ sub.Ago }</time>
+												</li>
+											}
+										</ul>
+									</details>
 								}
 							</li>
 						}

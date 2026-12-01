@@ -180,6 +180,9 @@ func (r *Registry) open(slug string) (*KB, error) {
 			if err := r.cfg.State.ForgetPath(slug, path); err != nil {
 				slog.Warn("olvidar lecturas de nota borrada", "path", path, "err", err)
 			}
+			if err := r.cfg.State.AddActivity(slug, state.Activity{TS: time.Now(), Action: "delete", Path: path}); err != nil {
+				slog.Warn("registrar borrado", "path", path, "err", err)
+			}
 		}
 		pub.Disk(path, deleted)
 	}
@@ -231,8 +234,8 @@ type activity struct {
 	kb string
 }
 
-func (a activity) AddActivity(ts time.Time, agent, action, path string) error {
-	return a.st.AddActivity(a.kb, ts, agent, action, path)
+func (a activity) AddActivity(x state.Activity) error {
+	return a.st.AddActivity(a.kb, x)
 }
 
 func (r *Registry) Get(slug string) (*KB, bool) {

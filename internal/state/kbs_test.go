@@ -184,7 +184,7 @@ func TestForgetKB(t *testing.T) {
 		if err := s.MarkRead(kb, "ana", "a.md", "h-"+kb, kb, t0); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.AddActivity(kb, t0, "claude", "write", "a.md"); err != nil {
+		if err := s.AddActivity(kb, Activity{TS: t0, Agent: "claude", Action: "write", Path: "a.md"}); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.InsertAgentToken("tok-"+kb, kb, []byte("h-"+kb), t0); err != nil {

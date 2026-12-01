@@ -3,6 +3,7 @@ package writer
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,18 +17,22 @@ import (
 
 	"github.com/duv0-x/scriba/internal/gitvault"
 	"github.com/duv0-x/scriba/internal/index"
+	"github.com/duv0-x/scriba/internal/notediff"
+	"github.com/duv0-x/scriba/internal/state"
 	"github.com/duv0-x/scriba/internal/vault"
 )
 
 type fakeAct struct {
 	mu      sync.Mutex
 	actions []string
+	rows    []state.Activity
 }
 
-func (f *fakeAct) AddActivity(ts time.Time, agent, action, path string) error {
+func (f *fakeAct) AddActivity(a state.Activity) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.actions = append(f.actions, agent+" "+action+" "+path)
+	f.actions = append(f.actions, a.Agent+" "+a.Action+" "+a.Path)
+	f.rows = append(f.rows, a)
 	return nil
 }
 
@@ -114,7 +119,7 @@ func read(t *testing.T, root, rel string) string {
 
 func TestWriteCreaYReemplaza(t *testing.T) {
 	e := setup(t, true)
-	res, err := e.w.Write("claude", "notas/zanahoria.md", "# Zanahoria\n\nTexto sobre hortalizas", "")
+	res, err := e.w.Write("claude", "", "notas/zanahoria.md", "# Zanahoria\n\nTexto sobre hortalizas", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +140,7 @@ func TestWriteCreaYReemplaza(t *testing.T) {
 		t.Fatalf("search: %v %v", hits, err)
 	}
 
-	res, err = e.w.Write("claude", "notas/zanahoria.md", "# Zanahoria\n\notro texto\n\n\n", "mensaje propio")
+	res, err = e.w.Write("claude", "", "notas/zanahoria.md", "# Zanahoria\n\notro texto\n\n\n", "mensaje propio")
 	if err != nil || res.Created || res.Commit == "" {
 		t.Fatalf("reemplazo: %+v %v", res, err)
 	}
@@ -153,7 +158,7 @@ func TestWriteCreaYReemplaza(t *testing.T) {
 	}
 
 	// Mismo contenido: sin commit y sin push.
-	res, err = e.w.Write("claude", "notas/zanahoria.md", "# Zanahoria\n\notro texto\n", "")
+	res, err = e.w.Write("claude", "", "notas/zanahoria.md", "# Zanahoria\n\notro texto\n", "")
 	if err != nil || res.Commit != "" {
 		t.Fatalf("sin cambios: %+v %v", res, err)
 	}
@@ -168,11 +173,11 @@ func TestWriteCreaYReemplaza(t *testing.T) {
 
 func TestAppend(t *testing.T) {
 	e := setup(t, true)
-	res, err := e.w.Append("a", "nueva.md", "uno")
+	res, err := e.w.Append("a", "", "nueva.md", "uno")
 	if err != nil || !res.Created {
 		t.Fatalf("%+v %v", res, err)
 	}
-	if _, err := e.w.Append("a", "nueva.md", "dos\n"); err != nil {
+	if _, err := e.w.Append("a", "", "nueva.md", "dos\n"); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(t, e.root, "nueva.md"); got != "uno\n\ndos\n" {
@@ -189,10 +194,10 @@ func TestLogJournal(t *testing.T) {
 	e.w.cfg.Loc = bogota
 	// 02:00 UTC del 17 = 21:00 del 16 en Bogotá.
 	now := time.Date(2026, 11, 17, 2, 0, 0, 0, time.UTC)
-	if _, err := e.w.LogJournal("a", "Primera", "cuerpo uno", now); err != nil {
+	if _, err := e.w.LogJournal("a", "", "Primera", "cuerpo uno", now); err != nil {
 		t.Fatal(err)
 	}
-	res, err := e.w.LogJournal("b", "Segunda", "cuerpo dos", now.Add(time.Minute))
+	res, err := e.w.LogJournal("b", "", "Segunda", "cuerpo dos", now.Add(time.Minute))
 	if err != nil || res.Created || res.Path != "journal/2026-11-16.md" {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -200,7 +205,7 @@ func TestLogJournal(t *testing.T) {
 	if got := read(t, e.root, "journal/2026-11-16.md"); got != want {
 		t.Fatalf("journal:\n%q\nesperado:\n%q", got, want)
 	}
-	if _, err := e.w.LogJournal("a", "con\nsalto", "x", now); err == nil {
+	if _, err := e.w.LogJournal("a", "", "con\nsalto", "x", now); err == nil {
 		t.Fatal("título con salto de línea aceptado")
 	}
 }
@@ -213,7 +218,7 @@ func TestRutasInvalidas(t *testing.T) {
 	}
 	for _, p := range []string{"../x.md", ".git/config.md", "a/.oculto/b.md", "_templates/t.md", "_TEMPLATES/x.md", "a/Node_Modules/b.md", "x.txt",
 		`a\b.md`, "", "/abs.md", "a//b.md", "./a.md", "fuga/x.md", strings.Repeat("a", 256) + ".md"} {
-		if _, err := e.w.Write("a", p, "x", ""); !errors.Is(err, ErrInvalidPath) {
+		if _, err := e.w.Write("a", "", p, "x", ""); !errors.Is(err, ErrInvalidPath) {
 			t.Errorf("%q: err=%v", p, err)
 		}
 	}
@@ -224,17 +229,17 @@ func TestRutasInvalidas(t *testing.T) {
 
 func TestContenidoInvalido(t *testing.T) {
 	e := setup(t, true)
-	if _, err := e.w.Write("a", "x.md", strings.Repeat("a", MaxBytes+1), ""); !errors.Is(err, ErrTooLarge) {
+	if _, err := e.w.Write("a", "", "x.md", strings.Repeat("a", MaxBytes+1), ""); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("grande: %v", err)
 	}
-	if _, err := e.w.Write("a", "x.md", "a\xffb", ""); err == nil {
+	if _, err := e.w.Write("a", "", "x.md", "a\xffb", ""); err == nil {
 		t.Fatal("UTF-8 inválido aceptado")
 	}
 	// Append que haría crecer la nota por encima del máximo.
-	if _, err := e.w.Write("a", "y.md", strings.Repeat("a", MaxBytes-10), ""); err != nil {
+	if _, err := e.w.Write("a", "", "y.md", strings.Repeat("a", MaxBytes-10), ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.w.Append("a", "y.md", strings.Repeat("b", 100)); !errors.Is(err, ErrTooLarge) {
+	if _, err := e.w.Append("a", "", "y.md", strings.Repeat("b", 100)); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("append grande: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(e.root, "x.md")); !os.IsNotExist(err) {
@@ -251,10 +256,10 @@ func TestConcurrente(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			body := strings.Repeat(fmt.Sprintf("línea %d\n", i), 200)
-			if _, err := e.w.Write(fmt.Sprintf("ag%d", i), fmt.Sprintf("c/n%d.md", i), body, ""); err != nil {
+			if _, err := e.w.Write(fmt.Sprintf("ag%d", i), "", fmt.Sprintf("c/n%d.md", i), body, ""); err != nil {
 				errs <- err
 			}
-			if _, err := e.w.Append("ag", "c/comun.md", fmt.Sprintf("parte %d", i)); err != nil {
+			if _, err := e.w.Append("ag", "", "c/comun.md", fmt.Sprintf("parte %d", i)); err != nil {
 				errs <- err
 			}
 		}()
@@ -293,7 +298,7 @@ func TestOnChangeLlevaHash(t *testing.T) {
 	w := New(Config{V: v, Ix: ix, Loc: time.UTC, OnChange: func(path, agent, hash string) {
 		gotPath, gotAgent, gotHash = path, agent, hash
 	}})
-	res, err := w.Write("claude", "a.md", "hola", "")
+	res, err := w.Write("claude", "", "a.md", "hola", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +314,7 @@ func TestOnChangeLlevaHash(t *testing.T) {
 
 func TestSinGit(t *testing.T) {
 	e := setup(t, false)
-	res, err := e.w.Write("a", "x.md", "hola mundo", "")
+	res, err := e.w.Write("a", "", "x.md", "hola mundo", "")
 	if err != nil || res.Commit != "" || !res.Created {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -326,18 +331,18 @@ func TestSinGit(t *testing.T) {
 
 type failAct struct{}
 
-func (failAct) AddActivity(time.Time, string, string, string) error { return errors.New("db caída") }
+func (failAct) AddActivity(state.Activity) error { return errors.New("db caída") }
 
 func TestActividadFallidaNoEsError(t *testing.T) {
 	e := setup(t, true)
 	e.w.cfg.Act = failAct{}
-	res, err := e.w.Write("a", "x.md", "hola", "")
+	res, err := e.w.Write("a", "", "x.md", "hola", "")
 	if err != nil || res.Commit == "" {
 		t.Fatalf("%+v %v", res, err)
 	}
 	// Índice cerrado: Upsert falla, pero la nota ya está escrita y commiteada.
 	e.ix.Close()
-	if res, err := e.w.Write("a", "y.md", "chao", ""); err != nil || res.Commit == "" {
+	if res, err := e.w.Write("a", "", "y.md", "chao", ""); err != nil || res.Commit == "" {
 		t.Fatalf("con índice caído: %+v %v", res, err)
 	}
 }
@@ -381,7 +386,7 @@ func TestPusherConcurrente(t *testing.T) {
 	errs := make(chan error, 20)
 	for i := range 20 {
 		wg.Go(func() {
-			if _, err := w.Write("ag", fmt.Sprintf("n%d.md", i), fmt.Sprintf("nota %d", i), ""); err != nil {
+			if _, err := w.Write("ag", "", fmt.Sprintf("n%d.md", i), fmt.Sprintf("nota %d", i), ""); err != nil {
 				errs <- err
 			}
 			time.Sleep(time.Duration(i%5) * 20 * time.Millisecond)
@@ -415,14 +420,14 @@ func TestPusherConcurrente(t *testing.T) {
 func TestWriteIfUnchanged(t *testing.T) {
 	e := setup(t, true)
 	w, root := e.w, e.root
-	if _, err := w.Write("claude", "notas/a.md", "uno", ""); err != nil {
+	if _, err := w.Write("claude", "", "notas/a.md", "uno", ""); err != nil {
 		t.Fatal(err)
 	}
 	cur, _ := os.ReadFile(filepath.Join(root, "notas/a.md"))
 	sum := sha256.Sum256(cur)
 	base := hex.EncodeToString(sum[:])
 	// Un agente escribe después de que el editor leyó la nota: el guardado del editor debe fallar.
-	if _, err := w.Write("claude", "notas/a.md", "dos", ""); err != nil {
+	if _, err := w.Write("claude", "", "notas/a.md", "dos", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.WriteIfUnchanged("web", "notas/a.md", "editado", "", base); !errors.Is(err, ErrConflict) {
@@ -442,7 +447,7 @@ func TestWriteIfUnchanged(t *testing.T) {
 // como uno solo tras WebIdle, con autor y mensaje web.
 func TestAutosaveAgrupa(t *testing.T) {
 	e := setupIdle(t, 300*time.Millisecond)
-	base, err := e.w.Write("claude", "a.md", "base", "")
+	base, err := e.w.Write("claude", "", "a.md", "base", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +478,7 @@ func TestAutosaveAgrupa(t *testing.T) {
 
 func TestAutosaveConflicto(t *testing.T) {
 	e := setupIdle(t, time.Hour)
-	if _, err := e.w.Write("claude", "a.md", "base", ""); err != nil {
+	if _, err := e.w.Write("claude", "", "a.md", "base", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.w.Autosave("a.md", "web", "hash-que-no-es"); !errors.Is(err, ErrConflict) {
@@ -485,14 +490,14 @@ func TestAutosaveConflicto(t *testing.T) {
 // web pendiente hace antes ese commit, y la historia queda web → agente.
 func TestAgenteTrasAutosaveMismaRuta(t *testing.T) {
 	e := setupIdle(t, time.Hour)
-	base, err := e.w.Write("claude", "a.md", "base", "")
+	base, err := e.w.Write("claude", "", "a.md", "base", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.w.Autosave("a.md", "web", base.Hash); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.w.Write("claude", "a.md", "agente", ""); err != nil {
+	if _, err := e.w.Write("claude", "", "a.md", "agente", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := gitOut(t, e.root, "log", "-2", "--format=%s"); got != "claude: actualiza a.md\nweb: actualiza a.md" {
@@ -507,17 +512,17 @@ func TestAgenteTrasAutosaveMismaRuta(t *testing.T) {
 // web pendiente de otra ruta sigue sin commit hasta Flush.
 func TestAgenteNoSeLlevaOtraRuta(t *testing.T) {
 	e := setupIdle(t, time.Hour)
-	ra, err := e.w.Write("claude", "a.md", "a", "")
+	ra, err := e.w.Write("claude", "", "a.md", "a", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.w.Write("claude", "b.md", "b", ""); err != nil {
+	if _, err := e.w.Write("claude", "", "b.md", "b", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.w.Autosave("a.md", "web", ra.Hash); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.w.Write("claude", "b.md", "b2", ""); err != nil {
+	if _, err := e.w.Write("claude", "", "b.md", "b2", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := gitOut(t, e.root, "show", "--name-only", "--format=", "HEAD"); got != "b.md" {
@@ -540,11 +545,11 @@ func TestAgenteNoSeLlevaOtraRuta(t *testing.T) {
 // TestCloseHaceLosPendientes: Close commitea lo diferido; después Autosave es inmediato.
 func TestCloseHaceLosPendientes(t *testing.T) {
 	e := setupIdle(t, time.Hour)
-	ra, err := e.w.Write("claude", "a.md", "a", "")
+	ra, err := e.w.Write("claude", "", "a.md", "a", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	rb, err := e.w.Write("claude", "b.md", "b", "")
+	rb, err := e.w.Write("claude", "", "b.md", "b", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -577,7 +582,7 @@ func TestCloseHaceLosPendientes(t *testing.T) {
 // TestSweep: al abrir la KB se commitean como web las rutas que quedaron sin commit.
 func TestSweep(t *testing.T) {
 	e := setup(t, true)
-	if _, err := e.w.Write("claude", "a.md", "a", ""); err != nil {
+	if _, err := e.w.Write("claude", "", "a.md", "a", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(e.root, "a.md"), []byte("modificado\n"), 0o644); err != nil {
@@ -608,7 +613,7 @@ func TestSweep(t *testing.T) {
 // guardado; se registra una sola vez al hacer el commit (Flush).
 func TestAutosaveActividadUnaVez(t *testing.T) {
 	e := setupIdle(t, time.Hour)
-	base, err := e.w.Write("claude", "a.md", "base", "")
+	base, err := e.w.Write("claude", "", "a.md", "base", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -643,11 +648,11 @@ func TestAutosaveActividadUnaVez(t *testing.T) {
 // pull), hace todos los commits web pendientes sin tocar closed.
 func TestFlushPendingHeld(t *testing.T) {
 	e := setupIdle(t, time.Hour)
-	ra, err := e.w.Write("claude", "a.md", "a", "")
+	ra, err := e.w.Write("claude", "", "a.md", "a", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	rb, err := e.w.Write("claude", "b.md", "b", "")
+	rb, err := e.w.Write("claude", "", "b.md", "b", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -673,5 +678,131 @@ func TestFlushPendingHeld(t *testing.T) {
 	// No toca closed: Autosave sigue difiriendo.
 	if res, err := e.w.Autosave("a.md", "otra", resa.Hash); err != nil || res.Commit != "" {
 		t.Fatalf("Autosave tras FlushPendingHeld: %+v %v", res, err)
+	}
+}
+
+// decodeSummary decodifica el resumen JSON de una fila de actividad.
+func decodeSummary(t *testing.T, row state.Activity) notediff.Summary {
+	t.Helper()
+	var s notediff.Summary
+	if err := json.Unmarshal([]byte(row.Summary), &s); err != nil {
+		t.Fatalf("resumen no decodifica: %q: %v", row.Summary, err)
+	}
+	return s
+}
+
+// TestActividadConResumen: cada escritura registra acción, cliente, mensaje (solo el
+// explícito) y el resumen +N −M del cambio.
+func TestActividadConResumen(t *testing.T) {
+	e := setup(t, true)
+	if _, err := e.w.Write("claude", "test-client", "notas/x.md", "uno\ndos\ntres", ""); err != nil {
+		t.Fatal(err)
+	}
+	row := e.act.rows[0]
+	if row.Action != "create" || row.Client != "test-client" || row.Message != "" || row.Agent != "claude" || row.Path != "notas/x.md" {
+		t.Fatalf("fila create: %+v", row)
+	}
+	if s := decodeSummary(t, row); s.Added != 3 || s.Removed != 0 {
+		t.Fatalf("resumen create: %+v", s)
+	}
+
+	if _, err := e.w.Write("claude", "test-client", "notas/x.md", "uno\nDOS\ntres", "m"); err != nil {
+		t.Fatal(err)
+	}
+	row = e.act.rows[1]
+	if row.Action != "write" || row.Message != "m" || row.Client != "test-client" {
+		t.Fatalf("fila write: %+v", row)
+	}
+	if s := decodeSummary(t, row); s.Added != 1 || s.Removed != 1 {
+		t.Fatalf("resumen write: %+v", s)
+	}
+
+	// Sin mensaje explícito, la fila no lleva el automático del commit.
+	if _, err := e.w.Write("claude", "test-client", "notas/x.md", "uno\nDOS\ntres\ncuatro", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.act.rows[2].Message; got != "" {
+		t.Fatalf("mensaje automático en la actividad: %q", got)
+	}
+}
+
+// TestActividadAppend: el resumen de un append lista la sección ## añadida.
+func TestActividadAppend(t *testing.T) {
+	e := setup(t, true)
+	if _, err := e.w.Write("claude", "", "notas/x.md", "# Nota\n\nbase", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.w.Append("claude", "", "notas/x.md", "## Nueva\n\ncontenido"); err != nil {
+		t.Fatal(err)
+	}
+	row := e.act.rows[1]
+	if row.Action != "append" {
+		t.Fatalf("fila: %+v", row)
+	}
+	s := decodeSummary(t, row)
+	if len(s.Sections) != 1 || s.Sections[0] != (notediff.Section{Title: "Nueva", New: true}) {
+		t.Fatalf("secciones: %+v", s.Sections)
+	}
+}
+
+// TestActividadJournal: el resumen de un journal lista la sección nueva; en un día que
+// ya existe no lista la cabecera "# fecha" ni las secciones previas.
+func TestActividadJournal(t *testing.T) {
+	e := setup(t, true)
+	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+	if _, err := e.w.LogJournal("claude", "", "Título", "cuerpo", now); err != nil {
+		t.Fatal(err)
+	}
+	row := e.act.rows[0]
+	if row.Action != "journal" {
+		t.Fatalf("fila: %+v", row)
+	}
+	s := decodeSummary(t, row)
+	if len(s.Sections) != 1 || s.Sections[0] != (notediff.Section{Title: "Título", New: true}) {
+		t.Fatalf("secciones: %+v", s.Sections)
+	}
+	// La cabecera que genera el writer no cuenta como cambio: solo "## Título", la línea en blanco y el cuerpo.
+	if s.Fields != nil || s.Added != 4 || s.Removed != 0 {
+		t.Fatalf("resumen de la primera entrada: %+v", s)
+	}
+
+	if _, err := e.w.LogJournal("claude", "", "Otra", "más", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	s = decodeSummary(t, e.act.rows[1])
+	if len(s.Sections) != 1 || s.Sections[0] != (notediff.Section{Title: "Otra", New: true}) {
+		t.Fatalf("secciones de la segunda entrada: %+v", s.Sections)
+	}
+}
+
+// TestActividadAutosaveAgrupado: dos autosaves y un flush dejan una sola fila web cuyo
+// resumen compara el contenido anterior al primer autosave con el final.
+func TestActividadAutosaveAgrupado(t *testing.T) {
+	e := setupIdle(t, time.Hour)
+	base, err := e.w.Write("claude", "", "a.md", "línea base", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res1, err := e.w.Autosave("a.md", "línea base\nweb uno", base.Hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.w.Autosave("a.md", "línea base\nweb uno\nweb dos", res1.Hash); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.w.Flush("a.md"); err != nil {
+		t.Fatal(err)
+	}
+	var webs []state.Activity
+	for _, a := range e.act.rows {
+		if a.Agent == WebAgent {
+			webs = append(webs, a)
+		}
+	}
+	if len(webs) != 1 || webs[0].Action != "write" || webs[0].Path != "a.md" {
+		t.Fatalf("filas web: %+v", webs)
+	}
+	if s := decodeSummary(t, webs[0]); s.Added != 2 || s.Removed != 0 {
+		t.Fatalf("resumen web: %+v", s)
 	}
 }

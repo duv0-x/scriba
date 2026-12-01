@@ -53,7 +53,7 @@ func TestActivity(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "state.db"))
 	t0 := time.Unix(1700000000, 0)
 	for i, p := range []string{"a.md", "b.md", "c.md"} {
-		if err := s.AddActivity("a", t0.Add(time.Duration(i)*time.Minute), "claude", "write", p); err != nil {
+		if err := s.AddActivity("a", Activity{TS: t0.Add(time.Duration(i) * time.Minute), Agent: "claude", Action: "write", Path: p}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -63,5 +63,26 @@ func TestActivity(t *testing.T) {
 	}
 	if got, _ := s.Activity("a", t0, 1); len(got) != 1 || got[0].Path != "c.md" {
 		t.Fatalf("limit: %+v", got)
+	}
+
+	// Entrada con detalle (ADR-015) y otra antigua sin detalle.
+	detail := Activity{TS: t0.Add(time.Hour), Agent: "claude", Action: "write", Path: "d.md",
+		Client: "claude-code", Message: "m", Summary: "{\"add\":1,\"del\":0}"}
+	if err := s.AddActivity("a", detail); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.Activity("a", detail.TS, 10)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("Activity detalle = %+v %v", got, err)
+	}
+	if got[0].Client != detail.Client || got[0].Message != detail.Message || got[0].Summary != detail.Summary {
+		t.Fatalf("detalle = %+v", got[0])
+	}
+	got, err = s.Activity("a", t0, 10)
+	if err != nil || len(got) != 4 {
+		t.Fatalf("Activity todas = %+v %v", got, err)
+	}
+	if g := got[3]; g.Client != "" || g.Message != "" || g.Summary != "" {
+		t.Fatalf("fila antigua con detalle: %+v", g)
 	}
 }

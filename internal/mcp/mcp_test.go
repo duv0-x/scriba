@@ -20,6 +20,7 @@ import (
 	"github.com/duv0-x/scriba/internal/gitvault"
 	"github.com/duv0-x/scriba/internal/index"
 	"github.com/duv0-x/scriba/internal/kbs"
+	"github.com/duv0-x/scriba/internal/state"
 	"github.com/duv0-x/scriba/internal/vault"
 	"github.com/duv0-x/scriba/internal/writer"
 )
@@ -54,12 +55,26 @@ func (f *fakeKBs) Get(slug string) (*kbs.KB, bool) {
 
 func (f *fakeKBs) remove(slug string) { f.mu.Lock(); delete(f.m, slug); f.mu.Unlock() }
 
+// fakeAct guarda las filas de actividad que registra el Writer de la KB.
+type fakeAct struct {
+	mu   sync.Mutex
+	rows []state.Activity
+}
+
+func (f *fakeAct) AddActivity(a state.Activity) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rows = append(f.rows, a)
+	return nil
+}
+
 type env struct {
 	srv    *httptest.Server
 	root   string // vault de la KB "ia-kb" (tok-a, tok-b)
 	rootB  string // vault de la KB "b" (tok-x)
 	agents *fakeAgents
 	kbs    *fakeKBs
+	act    *fakeAct // actividad de la KB "ia-kb"
 }
 
 func newKB(t *testing.T, slug string) *kbs.KB {
@@ -83,6 +98,8 @@ func newKB(t *testing.T, slug string) *kbs.KB {
 func setup(t *testing.T, publicURL string) *env {
 	t.Helper()
 	a, b := newKB(t, "ia-kb"), newKB(t, "b")
+	act := &fakeAct{}
+	a.W = writer.New(writer.Config{V: a.V, Ix: a.Ix, Act: act})
 	agents := &fakeAgents{m: map[string][2]string{"tok-a": {"claude", "ia-kb"}, "tok-b": {"codex", "ia-kb"}, "tok-x": {"otro", "b"}}}
 	reg := &fakeKBs{m: map[string]*kbs.KB{"ia-kb": a, "b": b}}
 	h := Handler(Config{
@@ -94,7 +111,7 @@ func setup(t *testing.T, publicURL string) *env {
 	})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &env{srv: srv, root: a.V.Root, rootB: b.V.Root, agents: agents, kbs: reg}
+	return &env{srv: srv, root: a.V.Root, rootB: b.V.Root, agents: agents, kbs: reg, act: act}
 }
 
 // bearer añade el token (y opcionalmente Host y cabeceras) a cada petición del cliente MCP.
@@ -491,5 +508,23 @@ func TestReadTemplate(t *testing.T) {
 	}
 	if r := call(t, cs, "kb_write", map[string]any{"path": "_templates/adr.md", "content": "x"}, nil); !r.IsError {
 		t.Fatal("kb_write en _templates debería fallar")
+	}
+}
+
+// TestClienteEnActividad: la fila de actividad de kb_write lleva el clientInfo.name
+// que el cliente MCP mandó en el initialize ("test" en estos tests).
+func TestClienteEnActividad(t *testing.T) {
+	e := setup(t, "http://scriba.test/")
+	cs := e.connect(t, "tok-a")
+	var w writeOut
+	if r := call(t, cs, "kb_write", map[string]any{"path": "cli/x.md", "content": "# x", "message": "hola"}, &w); r.IsError {
+		t.Fatal(text(r))
+	}
+	if len(e.act.rows) != 1 {
+		t.Fatalf("filas: %+v", e.act.rows)
+	}
+	row := e.act.rows[0]
+	if row.Client != "test" || row.Agent != "claude" || row.Message != "hola" || row.Action != "create" || row.Path != "cli/x.md" {
+		t.Fatalf("fila: %+v", row)
 	}
 }

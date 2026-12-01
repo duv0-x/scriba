@@ -1500,6 +1500,7 @@
   }
   .activity-meta {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     gap: 8px;
     margin-bottom: 4px;
@@ -1539,6 +1540,44 @@
   .activity code {
     font: 12px var(--font-mono);
     color: var(--muted);
+  }
+  .activity .client,
+  .activity .folder {
+    font: 12px var(--font-mono);
+    color: var(--muted);
+  }
+  .activity .section {
+    font: 12px var(--font-mono);
+    color: var(--muted);
+  }
+  .activity .diff {
+    font: 12px var(--font-mono);
+    color: var(--muted);
+    margin-top: 4px;
+  }
+  .activity .diff .lines {
+    color: var(--ink);
+  }
+  .activity .msg {
+    font-size: 13px;
+    color: var(--muted);
+    font-style: italic;
+    margin-top: 2px;
+  }
+  .activity .burst {
+    margin-top: 6px;
+  }
+  .activity .burst summary {
+    cursor: pointer;
+    font-size: 13px;
+    color: var(--accent);
+  }
+  .activity .burst ul {
+    padding-left: 12px;
+  }
+  .activity .burst li {
+    border-top: 0;
+    padding: 4px 0;
   }
   .bar {
     display: flex;

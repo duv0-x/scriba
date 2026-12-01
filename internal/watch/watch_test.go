@@ -135,6 +135,15 @@ func TestRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "borrar a/", func() bool { return !found(t, ix, "papaya", "a/b/c.md") && !found(t, ix, "guayaba", "a/d.md") })
+	// Cada nota del árbol se avisa como borrada una sola vez (la actividad registra un "delete" por aviso).
+	time.Sleep(3 * debounce)
+	mu.Lock()
+	for _, p := range []string{"a/b/c.md", "a/d.md"} {
+		if n := slices.Index(deleted, p); n < 0 || slices.Contains(deleted[n+1:], p) {
+			t.Errorf("avisos de borrado de %s: %v", p, deleted)
+		}
+	}
+	mu.Unlock()
 
 	cancel()
 	select {

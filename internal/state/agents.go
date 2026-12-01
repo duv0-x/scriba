@@ -25,10 +25,12 @@ type AgentToken struct {
 // Expired dice si una concesión OAuth ya no se puede renovar.
 func (a AgentToken) Expired() bool { return a.ClientID != "" && !time.Now().Before(a.RefreshExpires) }
 
-// Activity es una acción de un agente sobre una nota.
+// Activity es una entrada del registro de actividad de una KB.
 type Activity struct {
 	TS                  time.Time
 	Agent, Action, Path string
+	Client, Message     string // cliente MCP (clientInfo.name) y mensaje del agente; "" si no hay
+	Summary             string // JSON de notediff.Summary; "" = sin resumen (entradas anteriores a ADR-015)
 }
 
 // unixNano convierte el entero guardado en time; 0 es "nunca" (time cero).
@@ -117,14 +119,15 @@ func (s *Store) TouchAgentToken(id int64, t time.Time) error {
 	return err
 }
 
-func (s *Store) AddActivity(kb string, ts time.Time, agent, action, path string) error {
-	_, err := s.db.Exec("INSERT INTO activity(kb, ts, agent, action, path) VALUES(?, ?, ?, ?, ?)", kb, ts.UnixNano(), agent, action, path)
+func (s *Store) AddActivity(kb string, a Activity) error {
+	_, err := s.db.Exec("INSERT INTO activity(kb, ts, agent, action, path, client, message, summary) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+		kb, a.TS.UnixNano(), a.Agent, a.Action, a.Path, a.Client, a.Message, a.Summary)
 	return err
 }
 
 // Activity devuelve hasta limit acciones desde since (incluida), la más reciente primero.
 func (s *Store) Activity(kb string, since time.Time, limit int) ([]Activity, error) {
-	rows, err := s.db.Query("SELECT ts, agent, action, path FROM activity WHERE kb = ? AND ts >= ? ORDER BY ts DESC, id DESC LIMIT ?", kb, since.UnixNano(), limit)
+	rows, err := s.db.Query("SELECT ts, agent, action, path, client, message, summary FROM activity WHERE kb = ? AND ts >= ? ORDER BY ts DESC, id DESC LIMIT ?", kb, since.UnixNano(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +136,7 @@ func (s *Store) Activity(kb string, since time.Time, limit int) ([]Activity, err
 	for rows.Next() {
 		var a Activity
 		var ts int64
-		if err := rows.Scan(&ts, &a.Agent, &a.Action, &a.Path); err != nil {
+		if err := rows.Scan(&ts, &a.Agent, &a.Action, &a.Path, &a.Client, &a.Message, &a.Summary); err != nil {
 			return nil, err
 		}
 		a.TS = time.Unix(0, ts)
