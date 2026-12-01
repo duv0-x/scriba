@@ -17,7 +17,7 @@ Scriba existe para que los agentes de IA escriban la base de conocimiento y las 
 
 ### 1. MCP por streamable HTTP en `/mcp`
 
-Servidor MCP con el SDK oficial (`github.com/modelcontextprotocol/go-sdk`), transporte *streamable HTTP*, montado en `/mcp` del mismo binario. Ocho tools: `kb_search`, `kb_read`, `kb_list`, `kb_backlinks`, `kb_write`, `kb_append`, `kb_log_journal` y `kb_open`. Los errores de validación vuelven como resultado de tool (`IsError`) con un mensaje en español, no como error de protocolo.
+Servidor MCP con el SDK oficial (`github.com/modelcontextprotocol/go-sdk`), transporte *streamable HTTP*, montado en `/mcp` del mismo binario. Ocho tools: `kb_search`, `kb_read`, `kb_list`, `kb_backlinks`, `kb_write`, `kb_append`, `kb_log_journal` y `kb_open`; ADR-016 añade `kb_delete`. Los errores de validación vuelven como resultado de tool (`IsError`) con un mensaje en español, no como error de protocolo.
 
 ### 2. Tokens de agente
 

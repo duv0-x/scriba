@@ -197,6 +197,15 @@ type (
 		Title string `json:"title" jsonschema:"título de la sección (una línea); queda como '## título'"`
 		Body  string `json:"body" jsonschema:"cuerpo de la sección en Markdown"`
 	}
+	deleteIn struct {
+		Path    string `json:"path" jsonschema:"ruta de la nota relativa a la raíz, terminada en .md; no se pueden borrar README.md, _templates ni carpetas"`
+		Message string `json:"message,omitempty" jsonschema:"mensaje del commit (opcional)"`
+	}
+	deleteOut struct {
+		Path            string `json:"path"`
+		Commit          string `json:"commit"`
+		BrokenBacklinks []ref  `json:"broken_backlinks"`
+	}
 	writeOut struct {
 		Path    string `json:"path"`
 		URL     string `json:"url"`
@@ -372,6 +381,28 @@ func newServer(cfg Config) *sdk.Server {
 			}
 			res, err := k.W.LogJournal(agent, clientOf(req), in.Title, in.Body, cfg.Now())
 			return writeResult(req, k.Slug, res.Path, res, err)
+		})
+
+	sdk.AddTool(s, &sdk.Tool{Name: "kb_delete",
+		Description: "Borra una nota y hace un commit a tu nombre (el historial de git la conserva). Devuelve en broken_backlinks las notas que la enlazaban: sus links quedan rotos y no se reescriben; decide tú si corregirlas. No borra README.md, _templates ni carpetas."},
+		func(_ context.Context, req *sdk.CallToolRequest, in deleteIn) (*sdk.CallToolResult, deleteOut, error) {
+			agent, err := agentOf(req)
+			if err != nil {
+				return nil, deleteOut{}, err
+			}
+			k, err := kbOf(req)
+			if err != nil {
+				return nil, deleteOut{}, err
+			}
+			res, bl, err := k.W.Delete(agent, clientOf(req), in.Path, in.Message)
+			if err != nil {
+				return nil, deleteOut{}, humanErr(in.Path, err)
+			}
+			out := deleteOut{Path: res.Path, Commit: res.Commit, BrokenBacklinks: make([]ref, len(bl))}
+			for i, b := range bl {
+				out.BrokenBacklinks[i] = ref{b.Path, b.Title}
+			}
+			return nil, out, nil
 		})
 
 	sdk.AddTool(s, &sdk.Tool{Name: "kb_open",

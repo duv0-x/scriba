@@ -42,6 +42,7 @@ type Config struct {
 	Loc      *time.Location                 // zona para el journal (nil = UTC)
 	Push     func()                         // dispara el push (nil = sin push)
 	OnChange func(path, agent, hash string) // nil permitido; hash = SHA-256 hex de lo escrito
+	OnDelete func(path, agent string)       // nil permitido; se llama tras borrar el archivo
 	// WebIdle es cuánto espera el commit de un guardado web (Autosave) sin otro guardado
 	// en la misma ruta (0 = 60 s).
 	WebIdle time.Duration
@@ -176,6 +177,77 @@ func (w *Writer) Append(agent, client, path, content string) (Result, error) {
 		content = strings.TrimRight(old, "\n") + "\n\n" + content
 	}
 	return w.save(agent, client, path, abs, old, content, "", "append", created, time.Now(), false)
+}
+
+// Delete borra la nota path (borrado duro: la historia queda en git) y devuelve las notas
+// que la enlazaban, cuyos links quedan rotos. client es el cliente MCP ("" si no hay).
+func (w *Writer) Delete(agent, client, path, message string) (Result, []index.NoteRef, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	abs, err := w.abs(path)
+	if err != nil {
+		return Result{}, nil, err
+	}
+	// El README de la raíz es la portada del vault: no se borra.
+	if strings.EqualFold(path, "README.md") {
+		return Result{}, nil, fmt.Errorf("%w: %q: el README del vault no se borra", ErrInvalidPath, path)
+	}
+	// El commit web pendiente de esta ruta se hace antes, igual que en save.
+	if err := w.flushLocked(path); err != nil {
+		return Result{}, nil, fmt.Errorf("writer: commit web pendiente de %s: %w", path, err)
+	}
+	old, err := os.ReadFile(abs)
+	if err != nil {
+		return Result{}, nil, fmt.Errorf("writer: %w", err)
+	}
+	// Los backlinks se leen antes de borrar: si el índice falla no se borra nada.
+	bl, err := w.cfg.Ix.Backlinks(path)
+	if err != nil {
+		return Result{}, nil, err
+	}
+	// Un autolink no queda roto para nadie: la propia nota no cuenta como backlink.
+	refs := make([]index.NoteRef, 0, len(bl))
+	for _, r := range bl {
+		if r.Path != path {
+			refs = append(refs, r)
+		}
+	}
+	if err := os.Remove(abs); err != nil {
+		return Result{}, nil, fmt.Errorf("writer: %w", err)
+	}
+	// La nota ya está borrada: un fallo del índice solo se registra (el watcher lo reintenta).
+	if err := w.cfg.Ix.Delete(path); err != nil {
+		slog.Warn("writer: quitar del índice", "path", path, "err", err)
+	}
+	if w.cfg.OnDelete != nil {
+		w.cfg.OnDelete(path, agent)
+	}
+	// La actividad va antes del commit: si el commit falla, el borrado ya ocurrió y el
+	// watcher no lo registrará (el Publisher descarta su aviso tras OnDelete).
+	if w.cfg.Act != nil {
+		a := state.Activity{TS: time.Now(), Agent: agent, Client: client, Action: "delete", Path: path, Message: message, Summary: summaryJSON(string(old), "")}
+		if err := w.cfg.Act.AddActivity(a); err != nil {
+			slog.Warn("writer: registrar actividad", "path", path, "agent", agent, "err", err)
+		}
+	}
+	res := Result{Path: path}
+	if gitvault.IsRepo(w.cfg.V.Root) {
+		msg := message
+		if msg == "" {
+			msg = agent + ": borra " + path
+		}
+		hash, ok, err := gitvault.CommitPaths(w.cfg.V.Root, agent, msg, path)
+		if err != nil {
+			return res, refs, fmt.Errorf("writer: commit: %w", err)
+		}
+		if ok {
+			res.Commit = hash
+			if w.cfg.Push != nil {
+				w.cfg.Push()
+			}
+		}
+	}
+	return res, refs, nil
 }
 
 // LogJournal añade una sección "## title" con body a journal/YYYY-MM-DD.md (fecha de now en Loc).

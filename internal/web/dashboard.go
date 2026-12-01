@@ -494,6 +494,13 @@ func summaryOf(a state.Activity) (notediff.Summary, bool) {
 
 // diffOf traduce el resumen a la línea "+N −M líneas" y a la lista de cambios (máx. 4).
 func diffOf(action string, s notediff.Summary) (string, []string) {
+	// Un borrado no lista secciones ni campos, solo lo que se quitó.
+	if action == "delete" {
+		if s.Removed == 0 {
+			return "", nil
+		}
+		return fmt.Sprintf("−%d líneas", s.Removed), nil
+	}
 	var diff string
 	switch {
 	case s.Added == 0 && s.Removed == 0:

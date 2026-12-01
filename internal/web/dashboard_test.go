@@ -263,6 +263,12 @@ func TestFeed(t *testing.T) {
 		t.Errorf("secciones = %q", got.Changes)
 	}
 
+	// Un borrado solo dice cuántas líneas se quitaron, sin secciones ni campos.
+	a = mk(0, "claude", "delete", "docs/otra.md", "", `{"del":7,"sec":[{"t":"Vieja"}]}`)
+	if got = one(a); got.Diff != "−7 líneas" || len(got.Changes) != 0 {
+		t.Errorf("delete: diff=%q changes=%q", got.Diff, got.Changes)
+	}
+
 	// journal: la sección registrada va aparte y no entra en los cambios.
 	a = mk(0, "claude", "journal", "journal/2026-07-30.md", "", `{"add":1,"sec":[{"t":"Cierre","new":true}]}`)
 	got = one(a)
